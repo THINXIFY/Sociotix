@@ -9,6 +9,7 @@ import { GET as profileGet, PATCH as profilePatch } from "@/app/api/account/prof
 import { GET as adminCustomers } from "@/app/api/admin/customers/route";
 import { PATCH as patchService } from "@/app/api/admin/services/[id]/route";
 import { GET as adminServices, PATCH as bulkServices } from "@/app/api/admin/services/route";
+import { GET as publishedPricesGet } from "@/app/api/catalog/prices/route";
 import { GET as publicCatalog } from "@/app/api/catalog/services/route";
 import { registerCustomer } from "@/server/auth/accounts";
 import { reauthenticate } from "@/server/auth/staff";
@@ -174,16 +175,20 @@ describe("public catalog", () => {
     expect(await codeOf(listPublicServices(db, { pageSize: 500 }))).toMatch(/other:|VALIDATION/);
   });
 
-  it("exposes customer-safe fields only and never a price for non-purchasable services", async () => {
+  it("exposes customer-safe fields only; a priced but not-yet-orderable service shows its published price as preview", async () => {
     const owner = await makeStaff(db, "owner");
     const before = (await getAdminService(db, "instagram-followers"))!;
     await updateService(db, editor(owner.user.id), "instagram-followers", { ...before, pricing: { model: "per1000", cost: 2.1, price: 4.5 }, notes: "secret supplier note" }, before.version);
     const r = await call(publicCatalog, "/api/catalog/services?q=instagram%20followers");
     const body = (await r.json()) as { items: Record<string, unknown>[] };
     const svc = body.items.find((s) => s.id === "instagram-followers")!;
-    expect(svc).toMatchObject({ status: "preview", price: null });
+    // Published price shown publicly; still "preview" because no launch check has passed (ordering stays closed).
+    expect(svc).toMatchObject({ status: "preview", price: { amount: 4.5, unit: "per 1,000" } });
     const text = JSON.stringify(body);
     for (const leak of ["cost", "secret supplier note", "internalNotes", "providerRef", "fulfillment", "eligib", "version", "updatedBy"]) expect(text).not.toContain(leak);
+    const prices = (await (await call(publishedPricesGet, "/api/catalog/prices")).json()) as { prices: Record<string, Record<string, unknown>> };
+    expect(prices.prices["instagram-followers"]).toMatchObject({ amount: 4.5, currency: "USD", unit: "per 1,000", orderable: false });
+    expect(JSON.stringify(prices)).not.toMatch(/cost|2\.1|note/i);
   });
 
   it("hidden, archived and draft services never appear publicly", async () => {

@@ -30,6 +30,7 @@ import {
   servicesFor,
   type Service,
 } from "@/lib/catalog";
+import { money, priceLabel, QUOTED_CATEGORIES, usePublishedPrices } from "@/lib/published-prices";
 
 const PAGE_SIZE = 12;
 
@@ -39,6 +40,8 @@ const SORTS = {
   platform: "Platform",
   az: "Name A–Z",
   za: "Name Z–A",
+  priceLow: "Lowest price",
+  priceHigh: "Highest price",
 } as const;
 type SortKey = keyof typeof SORTS;
 
@@ -53,7 +56,13 @@ function sortServices(list: Service[], sort: SortKey) {
   const byPlatform = (a: Service, b: Service) => PLATFORM_ORDER[a.platformId] - PLATFORM_ORDER[b.platformId];
   const byCategory = (a: Service, b: Service) => CATEGORY_RANK[a.category] - CATEGORY_RANK[b.category];
   const copy = [...list];
+  // Priced services first by price; quotes and unpriced services after, by name.
+  const byPrice = (dir: 1 | -1) => (a: Service, b: Service) => (a.price && b.price ? dir * (a.price.amount - b.price.amount) : a.price ? -1 : b.price ? 1 : 0) || byName(a, b);
   switch (sort) {
+    case "priceLow":
+      return copy.sort(byPrice(1));
+    case "priceHigh":
+      return copy.sort(byPrice(-1));
     case "az":
       return copy.sort(byName);
     case "za":
@@ -75,6 +84,8 @@ const QUICK_PICKS = SERVICES.filter((s) => s.featured);
 
 export function Marketplace() {
   const { platform, category, status, query, update, reset } = useCatalogFilters();
+  // Published prices from the database (see lib/published-prices); re-renders the cards when they arrive.
+  const priceVersion = usePublishedPrices();
   const [sort, setSort] = React.useState<SortKey>("recommended");
   const preview = usePreview();
 
@@ -92,7 +103,9 @@ export function Marketplace() {
 
   const results = React.useMemo(
     () => sortServices(baseFiltered.filter((s) => category === "all" || s.category === category), sort),
-    [baseFiltered, category, sort],
+    // priceVersion: re-sort by price once published prices arrive.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [baseFiltered, category, sort, priceVersion],
   );
 
   const categoryCounts = React.useMemo(() => {
@@ -117,7 +130,17 @@ export function Marketplace() {
       title: s.name,
       description: `${p.name} · ${CATEGORY_META[s.category].label}. ${s.description} You can set up the order details now; ordering opens once pricing for this service is verified.`,
       action: { label: "Get Started", href: `/dashboard/new-order?service=${s.id}` },
-      service: { platformId: s.platformId, category: CATEGORY_META[s.category].label, description: s.description, price: formatPrice(s) },
+      service: {
+        platformId: s.platformId,
+        category: CATEGORY_META[s.category].label,
+        description: s.description,
+        price: formatPrice(s),
+        amount: s.price?.amount ?? null,
+        unit: s.price?.unit,
+        limits: s.limits,
+        quote: QUOTED_CATEGORIES.has(s.category),
+        orderable: s.status === "active",
+      },
     });
   };
 
@@ -470,7 +493,7 @@ function CatalogLegend() {
 }
 
 function formatPrice(service: Service) {
-  return service.price ? `${service.price.currency} ${service.price.amount} ${service.price.unit}` : null;
+  return priceLabel(service);
 }
 
 function ServiceCard({ service, onOpen }: { service: Service; onOpen: () => void }) {
@@ -507,6 +530,17 @@ function ServiceCard({ service, onOpen }: { service: Service; onOpen: () => void
               {p.short} · {CATEGORY_META[service.category].label}
             </span>
           </p>
+          <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs">
+            {service.price ? (
+              <>
+                <span className="font-heading text-[0.95rem] font-extrabold tabular-nums">{money(service.price.amount)}</span>
+                <span className="text-muted-foreground">{service.price.unit}</span>
+                {service.status !== "active" ? <span className="rounded-full bg-soon-soft px-1.5 py-px text-[0.62rem] font-semibold text-soon">Ordering soon</span> : null}
+              </>
+            ) : (
+              <span className="text-muted-foreground">{priceLabel(service)}</span>
+            )}
+          </p>
         </div>
         <ArrowRight
           className="size-4 shrink-0 text-muted-foreground transition-all group-hover:translate-x-0.5 group-hover:text-primary sm:hidden"
@@ -534,7 +568,19 @@ function ServiceCard({ service, onOpen }: { service: Service; onOpen: () => void
       </div>
 
       <div className="mt-auto hidden items-center justify-between gap-2 pt-5 sm:flex">
-        <span className="text-xs text-muted-foreground">{formatPrice(service) ?? "Pricing on activation"}</span>
+        <span className="min-w-0">
+          {service.price ? (
+            <>
+              <span className="block leading-none">
+                <span className="font-heading text-lg font-extrabold tracking-tight tabular-nums">{money(service.price.amount)}</span>
+                <span className="ms-1 text-xs text-muted-foreground">{service.price.unit}</span>
+              </span>
+              {service.status !== "active" ? <span className="mt-1 inline-block rounded-full bg-soon-soft px-2 py-0.5 text-[0.65rem] font-semibold text-soon">Ordering soon</span> : null}
+            </>
+          ) : (
+            <span className="text-xs text-muted-foreground">{priceLabel(service)}</span>
+          )}
+        </span>
         <span className="inline-flex items-center gap-1 rounded-full bg-secondary px-3 py-1.5 text-xs font-semibold text-secondary-foreground transition-colors group-hover:bg-primary group-hover:text-primary-foreground">
           View service
           <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />

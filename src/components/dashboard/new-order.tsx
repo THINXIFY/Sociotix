@@ -26,6 +26,8 @@ import {
 import { PlatformIcon, PlatformTile } from "@/components/brand";
 import { TourHelpButton } from "@/components/tour/guided-tour";
 import { CATEGORY_ICONS } from "@/components/site/primitives";
+import { OrderPromise } from "@/components/site/trust";
+import { usePublishedPrices } from "@/lib/published-prices";
 import {
   CATALOG_TOTALS,
   CATEGORY_DELIVERY,
@@ -297,6 +299,8 @@ function readFinderQuery() {
 export function NewOrder() {
   // Re-render when language, currency, time zone or date format change.
   useDisplay();
+  // Published prices from the database (lib/published-prices). Ordering still opens only per service.
+  usePublishedPrices();
   const params = useSearchParams();
   const hydrated = useHydrated();
   const key = ["service", "platform", "reorder", "view", "quantity"].map((k) => params.get(k) ?? "").join("|");
@@ -458,6 +462,8 @@ function OrderFlow({ params }: { params: URLSearchParams }) {
               {step === 3 && service ? <ReviewStep ctx={ctx} service={service} /> : null}
             </motion.div>
           </AnimatePresence>
+          {/* Phones and tablets: the summary card (and its promise) is hidden, so show the promise under the step. */}
+          <OrderPromise className="mt-5 xl:hidden" />
         </section>
 
         <aside className="sticky top-20 hidden xl:block" aria-label="Order summary">
@@ -1818,6 +1824,7 @@ function SummaryCard({ ctx }: { ctx: FlowContext }) {
           <PrimaryAction ctx={ctx} className="flex-1 px-4" />
         </div>
         {hint ? <p className="mt-2.5 text-center text-xs leading-relaxed text-muted-foreground">{hint}</p> : null}
+        <OrderPromise className="mt-5 border-0 bg-muted/40 p-3.5" />
       </div>
 
       <div className="border-t bg-muted/30 px-5 py-3">

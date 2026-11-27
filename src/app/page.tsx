@@ -5,6 +5,7 @@ import { Hero } from "@/components/site/hero";
 import { Platforms } from "@/components/site/platforms";
 import { Marketplace } from "@/components/site/marketplace";
 import { HowItWorks } from "@/components/site/how-it-works";
+import { TrustSection } from "@/components/site/trust";
 import { OrderTracking } from "@/components/site/order-tracking";
 import { DashboardPreview } from "@/components/site/dashboard-preview";
 import { WhyChoose } from "@/components/site/why-choose";
@@ -12,7 +13,6 @@ import { MoreSolutions } from "@/components/site/more-solutions";
 import { Faq } from "@/components/site/faq";
 import { FinalCta } from "@/components/site/final-cta";
 import { Footer } from "@/components/site/footer";
-import { ActivityToast } from "@/components/site/activity-toast";
 import { CATALOG_TOTALS } from "@/lib/catalog";
 import { graph, organization, webPage, website } from "@/lib/seo/schema";
 import { SITE } from "@/lib/seo/site";
@@ -37,6 +37,7 @@ export default function HomePage() {
         <Platforms />
         <Marketplace />
         <HowItWorks />
+        <TrustSection />
         <OrderTracking />
         <DashboardPreview />
         <WhyChoose />
@@ -45,7 +46,6 @@ export default function HomePage() {
         <FinalCta />
       </main>
       <Footer />
-      <ActivityToast />
       <JsonLd data={graph(organization(), website(), webPage({ path: "/", name: TITLE, description: DESCRIPTION }))} />
     </>
   );

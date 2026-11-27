@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { ThemeProvider } from "next-themes";
 import { MotionConfig } from "motion/react";
-import { ArrowRight, Clock3, X } from "lucide-react";
+import { ArrowRight, Clock3, MessageSquareText, X } from "lucide-react";
 import { PlatformTile } from "@/components/brand";
 import {
   Dialog,
@@ -16,21 +16,26 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { PLATFORM_BY_ID, type ServiceCategory, type ServiceStatus } from "@/lib/catalog";
+import { estimateTotal, money, sampleQuantities } from "@/lib/published-prices";
 
 /** Marketplace service quick-view: platform, type and real pricing state, with Get Started as the next step. */
 function ServiceQuickView({ info, service, onClose }: { info: PreviewInfo; service: NonNullable<PreviewInfo["service"]>; onClose: () => void }) {
   const platform = PLATFORM_BY_ID[service.platformId];
-  const priced = Boolean(service.price);
+  const priced = typeof service.amount === "number";
   const rows: [string, React.ReactNode][] = [
     ["Platform", platform?.name ?? "—"],
     ["Type", service.category],
-    [
-      "Pricing",
-      <span key="p" className="inline-flex items-center gap-1.5">
-        <span className={priced ? "size-1.5 rounded-full bg-ok" : "size-1.5 rounded-full bg-soon"} aria-hidden />
-        {service.price ?? "Being verified"}
-      </span>,
-    ],
+    ...(priced || service.quote
+      ? []
+      : ([
+          [
+            "Pricing",
+            <span key="p" className="inline-flex items-center gap-1.5">
+              <span className="size-1.5 rounded-full bg-soon" aria-hidden />
+              Coming soon
+            </span>,
+          ],
+        ] as [string, React.ReactNode][])),
   ];
   return (
     <DialogContent
@@ -59,6 +64,38 @@ function ServiceQuickView({ info, service, onClose }: { info: PreviewInfo; servi
         </p>
         <DialogDescription className="mt-4 text-[0.92rem] leading-[1.6] text-foreground/75">{service.description}</DialogDescription>
 
+        {priced ? (
+          <section aria-label="Price" className="mt-5 rounded-2xl border bg-surface p-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <p>
+                <span className="font-heading text-[1.6rem] leading-none font-extrabold tracking-tight tabular-nums">{money(service.amount!)}</span>
+                <span className="ms-1.5 text-[0.82rem] text-muted-foreground">{service.unit}</span>
+              </p>
+              {service.orderable ? null : <span className="rounded-full bg-soon-soft px-2.5 py-0.5 text-[0.7rem] font-semibold text-soon">Ordering opens soon</span>}
+            </div>
+            <ul className="mt-3 grid grid-cols-3 gap-2" aria-label="Example totals">
+              {sampleQuantities(service.amount!, service.limits ?? null).map((q) => (
+                <li key={q} className="rounded-xl border bg-card px-2 py-2 text-center">
+                  <p className="text-[0.7rem] text-muted-foreground tabular-nums">{q.toLocaleString("en-US")}</p>
+                  <p className="text-[0.92rem] font-bold tabular-nums">{estimateTotal(service.amount!, q)}</p>
+                </li>
+              ))}
+            </ul>
+            {service.limits ? (
+              <p className="mt-2.5 text-[0.75rem] text-muted-foreground">
+                Order {service.limits.min.toLocaleString("en-US")} to {service.limits.max.toLocaleString("en-US")}. Totals are rounded up to the cent.
+              </p>
+            ) : null}
+          </section>
+        ) : service.quote ? (
+          <section aria-label="Price" className="mt-5 flex gap-3 rounded-2xl border bg-surface p-4">
+            <MessageSquareText className="mt-0.5 size-4 shrink-0 text-primary dark:text-[#c4b5ff]" aria-hidden />
+            <p className="text-[0.85rem]">
+              <span className="font-semibold">Custom quote.</span> <span className="text-muted-foreground">Priced per campaign around your goals and budget.</span>
+            </p>
+          </section>
+        ) : null}
+
         {/* Details: quiet label/value rows instead of a boxed grid */}
         <dl className="mt-5 border-t text-[0.85rem]">
           {rows.map(([label, value]) => (
@@ -70,7 +107,7 @@ function ServiceQuickView({ info, service, onClose }: { info: PreviewInfo; servi
         </dl>
 
         <p className="mt-4 rounded-xl bg-secondary/60 px-3.5 py-2.5 text-[0.8rem] leading-relaxed text-secondary-foreground dark:bg-primary/[0.12] dark:text-[#d6ccff]">
-          {priced ? "Set it up now — checkout opens soon, and nothing is charged until then." : "Set it up now — ordering opens once pricing is verified. Nothing is charged until then."}
+          {service.orderable ? "Ready to order." : "Set up your order now. Checkout opens soon, and nothing is charged until then."}
         </p>
       </div>
 
@@ -105,7 +142,19 @@ export interface PreviewInfo {
   /** Optional next step that leads to a page that already exists. */
   action?: { label: string; href: string };
   /** A catalog service: shows the service quick-view instead of the generic preview. */
-  service?: { platformId: string; category: string; description: string; price: string | null };
+  service?: {
+    platformId: string;
+    category: string;
+    description: string;
+    price: string | null;
+    /** Published price per unit block (e.g. per 1,000); absent when not priced. */
+    amount?: number | null;
+    unit?: string;
+    limits?: { min: number; max: number } | null;
+    /** Campaign services are quoted per campaign. */
+    quote?: boolean;
+    orderable?: boolean;
+  };
 }
 
 const PreviewContext = React.createContext<(info: PreviewInfo) => void>(() => {});

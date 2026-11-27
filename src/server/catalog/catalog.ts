@@ -14,9 +14,11 @@ import { AppError, errors } from "../errors";
  *
  * Two strictly separate views:
  *  - public: visible, non-draft, non-archived services with customer-safe
- *    fields only. Price and quantity rules appear only when the service is
- *    genuinely purchasable (every gate in `purchasable_services`); costs,
- *    notes, provider references and eligibility evidence never leave here.
+ *    fields only. The published price (the latest price version) is shown
+ *    for every priced service; `status` stays "preview" until the service is
+ *    genuinely purchasable (every gate in `purchasable_services`), and only
+ *    then can it be ordered. Costs, notes, provider references and
+ *    eligibility evidence never leave here.
  *  - staff: the full ServiceRecord the admin editor already uses, plus a
  *    `version` for optimistic concurrency.
  *
@@ -95,9 +97,12 @@ export async function listPublicServices(db: Db, raw: CatalogQuery) {
   const versionIds = rows.map((r) => r.priceVersionId).filter((v): v is string => Boolean(v));
   const versions = versionIds.length ? await db.select().from(servicePriceVersions).where(inArray(servicePriceVersions.id, versionIds)) : [];
   const byId = new Map(versions.map((v) => [v.id, v]));
+  // Published prices: the latest version of every listed service, shown even before ordering opens.
+  const published = rows.length ? await latestVersions(db, rows.map((r) => r.id)) : new Map();
 
   const items: PublicService[] = rows.map((r) => {
     const v = r.priceVersionId ? byId.get(r.priceVersionId) : undefined;
+    const listed = published.get(r.id);
     const category = r.category as ServiceCategory;
     return {
       id: r.id,
@@ -107,8 +112,8 @@ export async function listPublicServices(db: Db, raw: CatalogQuery) {
       category,
       categoryLabel: CATEGORY_META[category].label,
       status: v ? "available" : "preview",
-      price: v ? { amount: fromMicros(v.priceMicros), unit: UNIT[v.pricingModel as PricingModel] } : null,
-      limits: v ? { min: v.minQty, max: v.maxQty } : r.minQty || r.maxQty ? { min: r.minQty, max: r.maxQty } : null,
+      price: v ? { amount: fromMicros(v.priceMicros), unit: UNIT[v.pricingModel as PricingModel] } : listed ? { amount: fromMicros(Number(listed.price_micros)), unit: UNIT[listed.pricing_model as PricingModel] } : null,
+      limits: v ? { min: v.minQty, max: v.maxQty } : listed ? { min: listed.min_qty, max: listed.max_qty } : r.minQty || r.maxQty ? { min: r.minQty, max: r.maxQty } : null,
       fields: CATEGORY_FIELDS[category].map((f) => ({ id: f.id, label: f.label, kind: f.kind, required: f.required })),
     };
   });
@@ -128,6 +133,24 @@ async function latestVersions(db: Executor, ids?: string[]) {
     ${ids ? sql`where service_id in ${ids}` : sql``}
     order by service_id, effective_from desc, created_at desc`);
   return new Map(rows.rows.map((r) => [r.service_id, r]));
+}
+
+export type PublishedPrice = { amount: number; currency: "USD"; unit: string; min: number | null; max: number | null; orderable: boolean };
+
+/**
+ * Every listed service's published price (its latest price version), for the public site. Customer-safe: no costs.
+ * `orderable` is true only when the service passes every eligibility gate; otherwise the price is shown with
+ * "ordering opens soon" and checkout stays closed (the database refuses orders for it either way).
+ */
+export async function publishedPrices(db: Executor): Promise<Record<string, PublishedPrice>> {
+  const listed = await db.select({ id: services.id }).from(services).where(and(eq(services.visible, true), isNull(services.archivedAt), eq(services.draft, false)));
+  if (!listed.length) return {};
+  const ids = listed.map((r) => r.id);
+  const [versions, purchasable] = await Promise.all([latestVersions(db, ids), db.execute<{ service_id: string }>(sql`select service_id from purchasable_services`)]);
+  const open = new Set(purchasable.rows.map((r) => r.service_id));
+  const out: Record<string, PublishedPrice> = {};
+  for (const [id, v] of versions) out[id] = { amount: fromMicros(Number(v.price_micros)), currency: "USD", unit: UNIT[v.pricing_model as PricingModel], min: v.min_qty, max: v.max_qty, orderable: open.has(id) };
+  return out;
 }
 
 async function loadRecords(db: Executor, ids?: string[]): Promise<AdminServiceRecord[]> {
