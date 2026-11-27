@@ -67,6 +67,22 @@ describe("nginx template", () => {
   });
 });
 
+describe("domains", () => {
+  it("staging serves staging.sociotix.com and tells search engines not to index it", () => {
+    const names = [...code.matchAll(/server_name\s+([^;]+);/g)].map((m) => m[1]);
+    expect(new Set(names)).toEqual(new Set(["staging.sociotix.com"]));
+    expect(code).toMatch(/ssl_certificate\s+\/etc\/letsencrypt\/live\/staging\.sociotix\.com\/fullchain\.pem;/);
+    expect(code).toMatch(/^\s*add_header X-Robots-Tag "noindex, nofollow" always;/m);
+  });
+
+  it("production redirects www.sociotix.com permanently to https://sociotix.com, keeping the path", () => {
+    const www = readFileSync("deploy/nginx/sociotix-www-redirect.conf", "utf8").replace(/#.*$/gm, "");
+    expect([...www.matchAll(/server_name\s+([^;]+);/g)].map((m) => m[1])).toEqual(["www.sociotix.com", "www.sociotix.com"]);
+    expect(www.match(/return 301 https:\/\/sociotix\.com\$request_uri;/g)).toHaveLength(2);
+    expect(www).not.toMatch(/proxy_pass/);
+  });
+});
+
 describe("systemd templates", () => {
   it("web binds loopback only and restarts automatically", () => {
     const web = unit("sociotix-web.service");

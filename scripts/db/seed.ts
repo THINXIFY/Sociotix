@@ -4,7 +4,15 @@ import { createDb, type Db } from "@/server/db/client";
 import { platforms, serviceEligibility, services } from "@/server/db/schema";
 import { ensureSystemAccounts } from "@/server/ledger/accounts";
 import { PLATFORMS, SERVICES } from "@/lib/catalog";
-import { describeTarget, fail, loadEnvFiles, requireSafeTarget } from "./shared";
+import { getEnv } from "@/server/env";
+import { describeTarget, fail, loadEnvFiles, requireDatabaseUrl, requireSafeTarget } from "./shared";
+
+/** `--deployed` is for staging/production only; development keeps the localhost-only guard. */
+function requireDeployedTarget(): string {
+  const { APP_ENV } = getEnv();
+  if (APP_ENV !== "preview" && APP_ENV !== "production") throw new Error(`--deployed is only for APP_ENV preview or production (current: ${APP_ENV}).`);
+  return requireDatabaseUrl();
+}
 
 /**
  * Development/test reference data only — no customers, orders, money or staff:
@@ -40,7 +48,9 @@ export async function seedReferenceData(db: Db) {
 if (process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/db/seed.ts")) {
   loadEnvFiles();
   try {
-    const url = requireSafeTarget("db:seed");
+    // Staging and production need the same reference data (system ledger accounts, roles, the unpriced catalog).
+    // Outside development/test it must be asked for explicitly: `npm run db:seed -- --deployed`.
+    const url = process.argv.includes("--deployed") ? requireDeployedTarget() : requireSafeTarget("db:seed");
     console.log(`Seeding reference data into ${describeTarget(url)} …`);
     const db = createDb(url, { max: 2 });
     seedReferenceData(db)

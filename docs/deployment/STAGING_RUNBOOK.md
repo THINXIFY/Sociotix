@@ -9,6 +9,10 @@ Preparation only: nothing here has been provisioned or deployed. This runbook ap
 | `deploy/nginx/sociotix.conf` | Reverse proxy: TLS, overwritten `X-Forwarded-For`, stripped spoofable headers, body and rate limits, `/dev` blocked. |
 | `deploy/systemd/sociotix-web.service` | Web process on `127.0.0.1:3000` only, restarts automatically, hardened. |
 | `deploy/systemd/sociotix-worker.service` | Background worker, restarts automatically, stops gracefully. |
+| `deploy/nginx/sociotix-www-redirect.conf` | Production only: `www.sociotix.com` → `https://sociotix.com` (301). |
+| `deploy/postgres/pgbackrest.conf` | Off-site backups and point-in-time recovery for PostgreSQL on the VPS. |
+
+**Chosen host: Hostinger VPS**, with PostgreSQL on the same VPS. Domains, DNS, email records and the VPS and database setup: `DOMAIN_AND_HOSTING.md`. Where this runbook says "managed PostgreSQL", follow that file's §4 instead.
 
 **Reference topology:** one small Linux host (nginx + web + worker) and a managed PostgreSQL 18. On a platform
 (PaaS) host, use the platform's own process definitions with the same two commands, the same environment and the
@@ -57,7 +61,7 @@ believed. This is why origin lock-down is required and not optional.
 - **Migrations:** `npm run db:migrate` applies `0000`–`0024` in order and records them in
   `drizzle.__drizzle_migrations` (25 rows when current). It is safe to repeat. Run it once per release, from one
   place.
-- **Seed:** `npm run db:seed` loads reference data only (roles, catalog, ledger accounts). It is safe to repeat and
+- **Seed:** `npm run db:seed -- --deployed` loads reference data only (roles, catalog, ledger accounts). It is safe to repeat and
   makes nothing purchasable.
 - **Owner:** `npm run auth:bootstrap-owner -- --email <owner> --name "<name>"` runs once only. It emails a 2-hour
   setup link, and MFA enrolment is required at first sign-in.
@@ -71,8 +75,8 @@ believed. This is why origin lock-down is required and not optional.
 
 | Check | Target | Alert |
 |---|---|---|
-| Web uptime | `GET https://<staging>/api/health` returns 200 and contains `"status":"ok"` | 2 failures in a row |
-| Worker | `GET https://<staging>/api/health/worker` returns 200 (`{"worker":"ok"}`); 503 means `stale` or `unknown` | 503 for 5 min |
+| Web uptime | `GET https://staging.sociotix.com/api/health` returns 200 and contains `"status":"ok"` | 2 failures in a row |
+| Worker | `GET https://staging.sociotix.com/api/health/worker` returns 200 (`{"worker":"ok"}`); 503 means `stale` or `unknown` | 503 for 5 min |
 | Service restarts | `systemctl show -p NRestarts sociotix-web sociotix-worker` (or the platform's restart count) | count increases |
 | Errors | journald / platform logs at level ≥ error (pino JSON `"level":50`+), including `job queue error`, `could not queue job`, `ledger verification failed`, `unhandled rejection in worker` | any in 10 min |
 | Failed jobs (read-only SQL) | `select name, count(*) from pgboss.job where state = 'failed' and completed_on > now() - interval '1 hour' group by 1;` | any rows |
@@ -93,7 +97,7 @@ Health responses reveal only a one-word status per check. Don't expose logs or `
    1. Generate `AUTH_SECRET` and `DATA_ENCRYPTION_KEY` with `npm run auth:secrets` (different from production's).
    2. Fill `deploy/staging.env.example` into `/etc/sociotix/sociotix.env` (`root:sociotix`, mode `0640`) or the
       platform's secret store.
-   3. Point DNS at the host, then get a certificate: `certbot certonly --webroot -w /var/www/certbot -d <staging>`.
+   3. Point DNS at the host, then get a certificate: `certbot certonly --webroot -w /var/www/certbot -d staging.sociotix.com`.
 3. **Restrict direct origin access.**
    1. Firewall: allow 22 (admin addresses only), 80 and 443. The app port 3000 is never opened, and the unit binds
       `127.0.0.1`.
@@ -106,10 +110,10 @@ Health responses reveal only a one-word status per check. Don't expose logs or `
       `-H 'X-Forwarded-For: 1.2.3.4'` and different forged values, you still hit "Too many attempts".
 5. **Apply migrations and seed data.** Install the release:
    `git clone`/fetch the tag into `/srv/sociotix/releases/<sha>`, then `npm ci` (not `--omit=dev`: the worker and
-   scripts use `tsx`), `npm run build`, and point the `current` link at it. Then:
+   scripts use `tsx`), then `set -a; . /etc/sociotix/sociotix.env; set +a; npm run build` (the build **must** see the env file: canonical URLs, Open Graph URLs and the sitemap are fixed at build time from `APP_URL`), and point the `current` link at it. Then:
    ```
    set -a; . /etc/sociotix/sociotix.env; set +a
-   npm run db:migrate && npm run db:seed
+   npm run db:migrate && npm run db:seed -- --deployed
    ```
    Confirm `select count(*) from drizzle.__drizzle_migrations;` returns 25.
 6. **Bootstrap the owner with MFA.** Run `npm run auth:bootstrap-owner -- --email <owner> --name "<name>"`, open the
@@ -132,7 +136,7 @@ Health responses reveal only a one-word status per check. Don't expose logs or `
     2. Restore drill: restore a PITR point into a new instance, run `db:migrate` (nothing to apply), check health and
        row counts, record the recovery time (RTO) and data-loss window (RPO), then delete the instance.
 
-**Routine deploys:** build the new release next to the old one, take a snapshot if it migrates, run
+**Routine deploys:** build the new release next to the old one (with the env file loaded, as in step 5), take a snapshot if it migrates, run
 `npm run db:migrate`, switch `current`, then `systemctl restart sociotix-web sociotix-worker`. To roll back, switch
 `current` back and restart.
 

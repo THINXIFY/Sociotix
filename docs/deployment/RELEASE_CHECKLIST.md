@@ -11,7 +11,7 @@ Tick every line on staging first, then again on production. Record the commit an
 **Build and tests**
 - [ ] CI is green on the exact commit: typecheck, lint, unit and integration tests, production build.
 - [ ] The tag `vX.Y.Z-rc.N` points at that commit (§2).
-- [ ] `npm ci` (with dev dependencies; the worker and scripts use `tsx`) and `npm run build` succeed on the host.
+- [ ] `npm ci` (with dev dependencies; the worker and scripts use `tsx`) and `npm run build` succeed on the host, with the env file loaded first (`set -a; . /etc/sociotix/sociotix.env; set +a`). Verify: the homepage source has `<link rel="canonical" href="https://sociotix.com"/>` (staging: `https://staging.sociotix.com`), not `localhost`.
 
 **Environment and secrets**
 - [ ] `/etc/sociotix/sociotix.env` is filled from `deploy/staging.env.example` (production: `APP_ENV=production`),
@@ -26,10 +26,10 @@ Tick every line on staging first, then again on production. Record the commit an
       process.
 
 **Database**
-- [ ] Managed PostgreSQL 18, UTF-8, TLS (`sslmode=verify-full`), PITR on, app role without superuser.
+- [ ] PostgreSQL 18, UTF-8, app role without superuser. Hostinger VPS: same host, listening on localhost only, with pgBackRest WAL archiving off-site (`DOMAIN_AND_HOSTING.md` §4). Managed database: TLS (`sslmode=verify-full`) and PITR on.
 - [ ] A snapshot is taken before migrating.
 - [ ] `npm run db:migrate` applied `0000`–`0024`: `select count(*) from drizzle.__drizzle_migrations;` returns 25.
-- [ ] `npm run db:seed` has run; the owner is bootstrapped and has enrolled MFA.
+- [ ] `npm run db:seed -- --deployed` has run; the owner is bootstrapped and has enrolled MFA.
 
 **HTTPS, proxy and origin**
 - [ ] `nginx -t` passes; `systemd-analyze verify /etc/systemd/system/sociotix-*.service` passes.
@@ -39,6 +39,8 @@ Tick every line on staging first, then again on production. Record the commit an
 - [ ] The SEC-02 values match the topology table. Forged `X-Forwarded-For` sign-ins still hit "Too many attempts"
       after 30.
 - [ ] `/dev/mailbox` returns 404.
+- [ ] Production: `https://www.sociotix.com/some/path?x=1` returns 301 to `https://sociotix.com/some/path?x=1`; `http://` redirects to `https://`.
+- [ ] Staging: `https://staging.sociotix.com/robots.txt` says `Disallow: /` and responses carry `X-Robots-Tag: noindex`. Production `robots.txt` allows `/`, disallows `/dashboard` and `/admin`, and lists `https://sociotix.com/sitemap.xml`.
 
 **Email**
 - [ ] The sender domain is verified (SPF, DKIM, DMARC).
@@ -53,7 +55,7 @@ Tick every line on staging first, then again on production. Record the commit an
 - [ ] `systemctl restart sociotix-worker` logs `worker stopping` then `worker started` within 40 s.
 
 **Backup, restore and rollback**
-- [ ] Daily backups and PITR confirmed in the provider console; backup-failure notifications go to a person.
+- [ ] Daily backups and PITR confirmed (Hostinger VPS: `pgbackrest info` shows a backup < 26 h old and WAL archiving works); backup-failure alerts go to a person.
 - [ ] A restore drill is recorded in `MONITORING_RECOVERY.md` §3 within the last 90 days.
 - [ ] Rollback was rehearsed once on staging (§3): switch `current` to the previous release and restart.
 
@@ -84,7 +86,7 @@ Tick every line on staging first, then again on production. Record the commit an
 ## 3. Deploy and rollback
 
 **Deploy:**
-1. Build `releases/<tag>`.
+1. Build `releases/<tag>` with the env file loaded (`APP_URL` is fixed into canonical URLs at build time).
 2. If the release has a migration: take a snapshot, then run `npm run db:migrate`.
 3. `ln -sfn releases/<tag> current && systemctl restart sociotix-web sociotix-worker`.
 4. Health checks and smoke test. Watch for 15 minutes.
@@ -102,7 +104,7 @@ Tick every line on staging first, then again on production. Record the commit an
 
 | # | Blocker | Class | Where |
 |---|---|---|---|
-| 1 | Hosting, managed PostgreSQL 18 (UTF-8, TLS, PITR) and DNS provisioned | Critical | Runbook step 1 |
+| 1 | Hostinger VPS (staging, then production), PostgreSQL 18 with off-site pgBackRest, and DNS for `sociotix.com` | Critical | `DOMAIN_AND_HOSTING.md` |
 | 2 | Production secrets generated and stored; env file without placeholders | Critical | Runbook step 2 |
 | 3 | HTTPS, origin lock-down and the forged-header test passing through the real proxy | Critical | Runbook steps 2–4 |
 | 4 | Migrations 0000–0024 and seed applied; owner with MFA | Critical | Runbook steps 5–6 |

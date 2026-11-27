@@ -12,7 +12,7 @@ import { PRIVACY_POLICY, privacyPolicyPublished } from "@/lib/legal/privacy";
 import TermsPage, { metadata as termsMetadata } from "@/app/terms/page";
 import { TERMS_DESCRIPTION } from "@/components/legal/terms-of-service";
 import { TERMS, termsPublished } from "@/lib/legal/terms";
-import robots from "@/app/robots";
+import { robotsFor } from "@/app/robots";
 import sitemap from "@/app/sitemap";
 import { isIndexableTool, TOOL_GUIDES } from "@/lib/ai/guides";
 import { AI_TOOL_BY_ID, AI_TOOLS, aiToolHref } from "@/lib/ai/registry";
@@ -70,14 +70,22 @@ describe("sitemap and robots", () => {
     expect(new Set(urls).size).toBe(urls.length);
   });
 
-  it("blocks private areas from crawling and points to the sitemap", () => {
-    process.env.APP_URL = "https://www.example.com";
-    const r = robots();
+  it("blocks private areas from crawling and points to the sitemap in production", () => {
+    process.env.APP_URL = "https://sociotix.com";
+    const r = robotsFor("production");
     const rule = Array.isArray(r.rules) ? r.rules[0] : r.rules;
     expect(rule).toMatchObject({ userAgent: "*", allow: "/", disallow: ["/dashboard", "/admin", "/api/", "/dev/"] });
-    expect(r.sitemap).toBe("https://www.example.com/sitemap.xml");
+    expect(r.sitemap).toBe("https://sociotix.com/sitemap.xml");
     // Sign-in pages stay crawlable so their noindex is seen.
     expect(JSON.stringify(rule)).not.toMatch(/login|register/);
+  });
+
+  it("keeps staging and every non-production environment out of search engines", () => {
+    for (const env of ["preview", "development", "test", undefined]) {
+      const r = robotsFor(env);
+      expect(r.rules).toEqual([{ userAgent: "*", disallow: "/" }]);
+      expect(r.sitemap).toBeUndefined();
+    }
   });
 });
 

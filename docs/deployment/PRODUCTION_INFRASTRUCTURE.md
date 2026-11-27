@@ -81,10 +81,10 @@ Branches).
 1. Create the database (UTF-8; for example `CREATE DATABASE sociotix ENCODING 'UTF8' TEMPLATE template0;`), confirm
    PITR is on, and take a manual snapshot.
 2. Set the section 3 variables on **both** process types.
-3. Build the release commit (CI must be green): `npm ci && npm run build`.
+3. Build the release commit (CI must be green): `npm ci && npm run build`, with the environment loaded (canonical URLs and the sitemap take `APP_URL` at build time).
 4. Migrate once, from one place (a release step or one-off job, never from every instance): `npm run db:migrate`.
    This applies `0000`–`0024` in order, with BR-01 `0023_brand_kit` and CP-01 `0024_campaign_planner` last. Then run
-   `npm run db:seed` (reference data only; safe to repeat).
+   `npm run db:seed -- --deployed` (reference data only; safe to repeat).
 5. Start the web process (`npm start`) and the worker (`npm run worker`).
 6. Bootstrap the owner once: `npm run auth:bootstrap-owner -- --email <owner> --name "<name>"`, then finish setup
    from the emailed link and enrol MFA.

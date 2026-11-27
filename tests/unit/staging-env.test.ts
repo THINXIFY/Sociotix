@@ -40,6 +40,14 @@ describe("staging environment template", () => {
     expect(env.CLIENT_IP_HEADER).toBeUndefined();
   });
 
+  it("targets staging.sociotix.com, and accepts the same-host database on the VPS", () => {
+    expect(template.APP_URL).toBe("https://staging.sociotix.com");
+    expect(template.EMAIL_FROM).toContain("@staging.sociotix.com>");
+    expect(template.DATABASE_URL).toMatch(/^postgresql:\/\/sociotix_app:<password>@127\.0\.0\.1:5432\/sociotix_staging$/);
+    const sameHost = parseEnv({ ...FILLED, DATABASE_URL: "postgresql://sociotix_app:pw@127.0.0.1:5432/sociotix_staging" });
+    expect(sameHost.DATABASE_URL).toContain("127.0.0.1");
+  });
+
   it("keeps every postponed integration off", () => {
     const env = parseEnv(FILLED);
     expect(env).toMatchObject({ AI_PROVIDER: "none", AI_GENERATION_ENABLED: false, AI_ANONYMOUS_ENABLED: false, PAYMENTS_BANK_ENABLED: false, EMAIL_NOTIFICATIONS: false });

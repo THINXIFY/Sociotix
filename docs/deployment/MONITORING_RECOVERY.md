@@ -14,7 +14,7 @@ verified in production. Builds on `PRODUCTION_INFRASTRUCTURE.md` sections 6 and 
 | Database connectivity | `/api/health` (`"database":"unreachable"`) and `ops:check` | — | Any failure |
 | Database storage | `ops:check --storage-limit-mb <plan limit>` and provider metrics | ≥ 80% | ≥ 90% |
 | Database connections | `ops:check` (`pg_stat_activity` vs `max_connections`) and provider metrics | ≥ 80% | ≥ 95% |
-| Backups | Provider backup notifications | — | Any failed or missing daily backup |
+| Backups | Provider backup notifications, or on the VPS: `pgbackrest info` age and `archive-push` errors | — | Any failed or missing daily backup (newest > 26 h) |
 | HTTPS certificate | `ops:check` (reads the served certificate) or an external expiry monitor | < 21 days | < 14 days |
 | Restarts | `systemctl show -p NRestarts sociotix-web sociotix-worker` | count rises | count rises 3+ times in 15 min |
 
@@ -63,6 +63,8 @@ exit `0` with everything ok while it ran; exit `0` again after a hard crash and 
   `automations.test.ts` and `publishing.test.ts`).
 
 ## 3. Backup, point-in-time recovery and restore drill
+
+**Hostinger VPS (no managed database):** backups and PITR come from pgBackRest with WAL archiving to off-site storage; the setup, schedule, 26-hour backup-age alert and restore command are in `DOMAIN_AND_HOSTING.md` §4. A provider snapshot is not a database backup.
 
 **Policy:** daily automatic snapshots kept ≥ 7 days, PITR window ≥ 7 days, a manual snapshot before every migration,
 and a monthly `pg_dump -Fc` to storage outside the database provider (kept 12 months, encrypted).
