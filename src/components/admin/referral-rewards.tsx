@@ -7,6 +7,7 @@ import { api, ApiError } from "@/lib/live-account";
 import { type AdminRewardRow, BENEFIT_META, BENEFIT_TYPES, type BenefitType, REWARD_STATUS_META, type RewardRule, type RewardStatus, RULE_STATUS_META } from "@/lib/rewards";
 import { cn } from "@/lib/utils";
 import { SelectInput } from "./form";
+import { BenefitsPanel } from "./referral-benefits";
 import { useReauth } from "./reauth";
 
 /*
@@ -37,6 +38,7 @@ export function RewardsPanel({ canManage }: { canManage: boolean }) {
       </div>
       <Rules canManage={canManage} />
       <CustomerRewards canManage={canManage} />
+      <BenefitsPanel canManage={canManage} />
     </div>
   );
 }

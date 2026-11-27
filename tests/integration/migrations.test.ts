@@ -51,10 +51,10 @@ describe("migrations", () => {
   it("applies cleanly and is idempotent", async () => {
     await runMigrations(url);
     const first = await inspect();
-    expect(first.tables).toBe(85);
+    expect(first.tables).toBe(88);
     expect(first.triggers).toBeGreaterThanOrEqual(25);
     expect(first.views).toBe(1);
-    expect(first.applied).toBe(27);
+    expect(first.applied).toBe(28);
     await runMigrations(url);
     expect(await inspect()).toEqual(first);
   });
@@ -62,6 +62,9 @@ describe("migrations", () => {
   it("rolls back in reverse order and re-applies", async () => {
     const full = await inspect();
     let latest = full;
+    await runFile("drizzle/rollback/0027_referral_benefits.down.sql");
+    expect(await inspect()).toEqual({ ...latest, tables: 85, triggers: latest.triggers - 1, applied: 27 }); // benefit rules, assessments, events and the benefit lock
+    latest = { ...latest, triggers: latest.triggers - 1 };
     await runFile("drizzle/rollback/0026_referral_rewards.down.sql");
     expect(await inspect()).toEqual({ ...latest, tables: 82, triggers: latest.triggers - 1, applied: 26 }); // referral_reward_rules, customer_rewards, customer_reward_events and the redemption lock
     latest = { ...latest, triggers: latest.triggers - 1 };

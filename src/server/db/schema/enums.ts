@@ -98,3 +98,9 @@ export const BLOG_MEDIA_SOURCE = ["upload", "url"] as const;
 export const BENEFIT_TYPE = ["badge", "premium_access", "discount", "credit"] as const;
 export const REWARD_RULE_STATUS = ["draft", "active", "disabled", "retired"] as const;
 export const CUSTOMER_REWARD_STATUS = ["pending_review", "earned", "redeemed", "expired", "revoked"] as const;
+
+/* REF-03 referral benefits (drafts). A benefit rule can only be draft or retired: there is no active state yet. */
+export const BENEFIT_KIND = ["first_purchase_discount", "service_credit"] as const;
+export const BENEFIT_BASIS = ["order_subtotal", "contribution_profit"] as const;
+export const BENEFIT_RULE_STATUS = ["draft", "retired"] as const;
+export const BENEFIT_STATUS = ["pending", "under_review", "approved", "available", "used", "expired", "reversed", "blocked"] as const;

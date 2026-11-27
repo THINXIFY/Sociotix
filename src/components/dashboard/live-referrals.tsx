@@ -7,7 +7,7 @@ import { ConfirmDialog } from "@/components/dashboard/account-ui";
 import { api, ApiError } from "@/lib/live-account";
 import { formatDate } from "@/lib/i18n";
 import { ATTRIBUTION_DAYS, type OwnReferralSummary as Summary, type ReferralStage, STAGE_META, VERIFY_DAYS } from "@/lib/referrals";
-import { type BenefitType, type CustomerRewardState, type OwnRewards, REWARD_STATUS_META } from "@/lib/rewards";
+import { type CustomerRewardState, type OwnRewards, REWARD_STATUS_META } from "@/lib/rewards";
 import { cn } from "@/lib/utils";
 
 /*
@@ -376,7 +376,6 @@ function History({ data }: { data: Data }) {
 /* -------------------------------------------------------------------------- */
 
 const friends = (n: number) => `${n} ${n === 1 ? "friend" : "friends"}`;
-const COMING_LABEL: Record<BenefitType, string> = { badge: "Badges", premium_access: "Premium access", discount: "Discounts", credit: "Sociotix credits" };
 const STATE_TONE: Record<CustomerRewardState, string> = {
   locked: "text-muted-foreground",
   pending_review: "bg-soon-soft text-soon",
@@ -470,11 +469,15 @@ function Milestones({ rewards }: { rewards: OwnRewards }) {
           </>
         )}
 
-        {rewards.comingLater.length ? (
-          <p className="mt-4 text-[0.78rem] text-pretty text-muted-foreground">
-            <span className="font-semibold text-foreground">Coming later:</span> {rewards.comingLater.map((t) => COMING_LABEL[t]).join(", ")}. Not available yet.
-          </p>
-        ) : null}
+        {/* REF-03: planned benefits for paid services, described without amounts until they're approved. */}
+        <div className="mt-4 rounded-xl border border-dashed p-3.5">
+          <p className="text-sm font-semibold">Planned for paid services</p>
+          <ul className="mt-1.5 space-y-1 text-[0.8rem] text-pretty text-muted-foreground">
+            <li>A discount on your friend&apos;s first paid order.</li>
+            <li>Sociotix service credit for you after that order is completed. Credit is for services only, never cash.</li>
+          </ul>
+          <p className="mt-2 text-[0.75rem] text-muted-foreground">Not available yet. We&apos;ll publish the full terms before anything starts.</p>
+        </div>
       </div>
 
       <div className="flex gap-3 border-t bg-surface px-5 py-4 text-[0.8rem] text-pretty text-muted-foreground">
