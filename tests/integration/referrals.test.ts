@@ -71,7 +71,7 @@ describe("referral codes", () => {
     const c = await newCustomer();
     const codes = await Promise.all([1, 2, 3, 4].map(() => getOrCreateCode(db, c.customer.id)));
     expect(new Set(codes).size).toBe(1);
-    expect(codes[0]).toMatch(/^SV-[2-9A-HJKMNP-TV-Z]{8}$/);
+    expect(codes[0]).toMatch(/^TEST-[2-9A-HJKMNP-TV-Z]{6}$/); // first name + 6 random characters (REF-01 format)
     expect((await db.select({ n: count() }).from(referralCodes).where(eq(referralCodes.customerId, c.customer.id)))[0].n).toBe(1);
   });
 

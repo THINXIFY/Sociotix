@@ -67,9 +67,29 @@ export async function saveProgram(db: Db, staff: Staff, raw: unknown, version: n
 /*  Codes                                                                     */
 /* -------------------------------------------------------------------------- */
 
-// Crockford-style alphabet without 0/O, 1/I/L or U: easy to read aloud and hard to guess (30^8 ≈ 6.6e11).
+// Crockford-style alphabet without 0/O, 1/I/L or U: easy to read aloud and type (30^6 ≈ 7.3e8 per name).
 const ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
-export const newCode = () => `SV-${Array.from(randomBytes(8), (b) => ALPHABET[b % ALPHABET.length]).join("")}`;
+
+/** Unbiased random characters from ALPHABET (bytes 240-255 are skipped so every character is equally likely). */
+function randomChars(n: number) {
+  let out = "";
+  while (out.length < n) for (const b of randomBytes(n * 2)) if (b < 240 && out.length < n) out += ALPHABET[b % ALPHABET.length];
+  return out;
+}
+
+/** The friendly part of a code: the first name in plain capital letters (accents removed), at most 8 letters. */
+export function codePrefix(firstName?: string | null) {
+  const letters = (firstName ?? "").normalize("NFKD").replace(/[^A-Za-z]/g, "").toUpperCase().slice(0, 8);
+  return letters.length >= 2 ? letters : "STX";
+}
+
+/**
+ * REF-01 format: FIRSTNAME-XXXXXX, e.g. RIYA-7K2M9Q (or STX-7K2M9Q without a usable name). Easy to recognise and
+ * say aloud; the random part keeps it unguessable. Older SV-XXXXXXXX codes keep working.
+ */
+export const newCode = (firstName?: string | null) => `${codePrefix(firstName)}-${randomChars(6)}`;
+
+const firstNameOf = async (db: Executor, customerId: string) => (await db.select({ firstName: customers.firstName }).from(customers).where(eq(customers.id, customerId)).limit(1))[0]?.firstName ?? null;
 const CODE_FORMAT = /^[A-Z0-9-]{6,32}$/;
 export const normalizeCode = (raw: unknown) => {
   const v = typeof raw === "string" ? raw.trim().toUpperCase() : "";
@@ -87,8 +107,9 @@ async function activeCode(db: Executor, customerId: string) {
 export async function getOrCreateCode(db: Db, customerId: string) {
   const existing = await activeCode(db, customerId);
   if (existing) return existing.code;
+  const name = await firstNameOf(db, customerId);
   for (let attempt = 0; attempt < 4; attempt++) {
-    const [row] = await db.insert(referralCodes).values({ customerId, code: newCode() }).onConflictDoNothing().returning({ code: referralCodes.code });
+    const [row] = await db.insert(referralCodes).values({ customerId, code: newCode(name) }).onConflictDoNothing().returning({ code: referralCodes.code });
     if (row) return row.code;
     const raced = await activeCode(db, customerId);
     if (raced) return raced.code;
@@ -102,7 +123,11 @@ export async function regenerateCode(db: Db, actor: { userId: string; customerId
   if (!limit.ok) throw new AppError("RATE_LIMITED", "You've changed your referral code several times today. Please try again tomorrow.");
   return db.transaction(async (tx) => {
     const [old] = await tx.update(referralCodes).set({ disabledAt: new Date() }).where(and(eq(referralCodes.customerId, actor.customerId), isNull(referralCodes.disabledAt))).returning({ code: referralCodes.code });
-    const [row] = await tx.insert(referralCodes).values({ customerId: actor.customerId, code: newCode() }).returning({ code: referralCodes.code });
+    const name = await firstNameOf(tx, actor.customerId);
+    let row: { code: string } | undefined;
+    // A clash with an existing code is astronomically rare; try a few fresh codes rather than fail.
+    for (let attempt = 0; attempt < 4 && !row; attempt++) [row] = await tx.insert(referralCodes).values({ customerId: actor.customerId, code: newCode(name) }).onConflictDoNothing().returning({ code: referralCodes.code });
+    if (!row) throw errors.unavailable("A new referral code couldn't be created. Please try again.");
     await audit(tx, { actorUserId: actor.userId, actorType: "customer", action: "referral.code_regenerated", targetType: "customer", targetId: actor.customerId, before: old ? { code: old.code } : null, after: { code: row.code }, ip: client.ip, userAgent: client.userAgent });
     return row.code;
   });
