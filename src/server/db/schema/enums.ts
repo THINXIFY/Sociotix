@@ -82,7 +82,7 @@ export const REWARD_STATUS = ["pending", "holding", "awaiting_approval", "approv
 
 export const NOTIFICATION_CHANNEL = ["in_app", "email"] as const;
 /** In-app notification categories (mirrors `src/lib/notifications.ts`). */
-export const NOTIFICATION_KIND = ["support", "order", "security"] as const;
+export const NOTIFICATION_KIND = ["support", "order", "security", "referral"] as const;
 export const OUTBOX_STATUS = ["queued", "sending", "sent", "failed"] as const;
 export const NOTE_TARGET = ["order", "customer", "deposit", "ticket", "referral", "referrer"] as const;
 export const AUDIT_ACTOR = ["customer", "staff", "system"] as const;

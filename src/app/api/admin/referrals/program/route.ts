@@ -5,7 +5,7 @@ import { getDb } from "@/server/db/client";
 import { assertSameOrigin, privateJson, route } from "@/server/http";
 import { loadProgram, saveProgram } from "@/server/referrals/referrals";
 
-const Body = z.object({ attributionEnabled: z.boolean(), sharingEnabled: z.boolean(), version: z.number().int().min(0) });
+const Body = z.object({ attributionEnabled: z.boolean(), sharingEnabled: z.boolean(), autoQualify: z.boolean().optional().default(true), version: z.number().int().min(0) });
 
 /** Turns attribution or sharing on or off (Referrals: Manage, recent re-authentication). Rewards aren't a switch here. */
 export const POST = route(async (request) => {

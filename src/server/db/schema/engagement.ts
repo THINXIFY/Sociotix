@@ -296,6 +296,28 @@ export const referralEvents = pgTable(
   (t) => [index("referral_events_referral_idx").on(t.referralId, t.at), check("referral_events_actor_check", oneOf(t.actorType, AUDIT_ACTOR))],
 );
 
+/**
+ * REF-01: opens of a referral link, one row per code and browser. `visitorHash` is an HMAC of a random,
+ * first-party browser id (no IP, no fingerprinting), so the count is "browsers", never "people".
+ */
+export const referralLinkVisits = pgTable(
+  "referral_link_visits",
+  {
+    codeId: uuid("code_id")
+      .notNull()
+      .references(() => referralCodes.id, { onDelete: "cascade" }),
+    visitorHash: text("visitor_hash").notNull(),
+    visits: integer("visits").notNull().default(1),
+    firstSeenAt: ts("first_seen_at").notNull().defaultNow(),
+    lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.codeId, t.visitorHash] }),
+    check("referral_link_visits_visits_check", sql`${t.visits} >= 1`),
+    check("referral_link_visits_hash_check", sql`${t.visitorHash} ~ '^[0-9a-f]{64}$'`),
+  ],
+);
+
 /* -------------------------------------------------------------------------- */
 /*  Notifications, settings, notes, audit                                     */
 /* -------------------------------------------------------------------------- */

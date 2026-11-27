@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Popover } from "@base-ui/react/popover";
-import { Bell, BellOff, Check, CheckCheck, LifeBuoy, type LucideIcon, Package, ShieldCheck } from "lucide-react";
+import { Bell, BellOff, Check, CheckCheck, Gift, LifeBuoy, type LucideIcon, Package, ShieldCheck } from "lucide-react";
 import { api } from "@/lib/live-account";
 import { type NotificationItem, type NotificationKind, type NotificationPage, relativeTime } from "@/lib/notifications";
 import { cn } from "@/lib/utils";
@@ -20,6 +20,7 @@ export const KIND_ICON: Record<NotificationKind, { Icon: LucideIcon; className: 
   order: { Icon: Package, className: "bg-primary/10 text-primary dark:bg-primary/20 dark:text-[#c9bcff]" },
   support: { Icon: LifeBuoy, className: "bg-lime/45 text-graphite dark:bg-lime/15 dark:text-lime" },
   security: { Icon: ShieldCheck, className: "bg-soon-soft text-soon" },
+  referral: { Icon: Gift, className: "bg-primary/10 text-primary dark:bg-primary/20 dark:text-[#c9bcff]" },
 };
 
 /** Marks notifications read or unread for the signed-in customer, then tells every open view. */

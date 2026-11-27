@@ -14,7 +14,7 @@ import { absoluteUrl } from "@/lib/seo/site";
 export function robotsFor(appEnv: string | undefined): MetadataRoute.Robots {
   if (appEnv !== "production") return { rules: [{ userAgent: "*", disallow: "/" }] };
   return {
-    rules: [{ userAgent: "*", allow: "/", disallow: ["/dashboard", "/admin", "/api/", "/dev/"] }],
+    rules: [{ userAgent: "*", allow: "/", disallow: ["/dashboard", "/admin", "/api/", "/dev/", "/r/"] }],
     sitemap: absoluteUrl("/sitemap.xml"),
   };
 }

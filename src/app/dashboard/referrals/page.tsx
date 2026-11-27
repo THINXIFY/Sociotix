@@ -1,15 +1,9 @@
 import type { Metadata } from "next";
-import { DemoGate } from "@/components/dashboard/demo-gate";
 import { LiveReferrals } from "@/components/dashboard/live-referrals";
-import { ReferralsRewards } from "@/components/dashboard/referrals";
 
-export const metadata: Metadata = { title: "Referrals" };
+export const metadata: Metadata = { title: "Referrals & Rewards" };
 
 export default function ReferralsPage() {
-  // Live accounts (DEMO_MODE off) get their real code and referrals (5G-B); demo mode keeps the illustrative program.
-  return (
-    <DemoGate area="Referrals" live={<LiveReferrals />}>
-      <ReferralsRewards />
-    </DemoGate>
-  );
+  // REF-01: always the customer's real link and referrals, in demo mode too. No illustrative earnings are shown.
+  return <LiveReferrals />;
 }

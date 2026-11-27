@@ -1,7 +1,6 @@
 import { SectionGate } from "@/components/admin/section-gate";
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { AdminReferrals } from "@/components/admin/referrals";
 import { LiveAdminReferrals } from "@/components/admin/live-referrals";
 
 export const metadata: Metadata = { title: "Referrals" };
@@ -17,15 +16,15 @@ function Loading() {
   );
 }
 
-function Content({ live = false }: { live?: boolean }) {
+function Content() {
   // Filters and the open referral live in the URL, which needs a Suspense boundary.
-  return <Suspense fallback={<Loading />}>{live ? <LiveAdminReferrals /> : <AdminReferrals />}</Suspense>;
+  return <Suspense fallback={<Loading />}><LiveAdminReferrals /></Suspense>;
 }
 
 export default function Page() {
-  // The role check runs on the server; demo records only appear in demo mode.
+  // The role check runs on the server. REF-01: real referrals only, in demo mode too (no illustrative rewards).
   return (
-    <SectionGate section="referrals" live={<Content live />}>
+    <SectionGate section="referrals" live={<Content />}>
       <Content />
     </SectionGate>
   );

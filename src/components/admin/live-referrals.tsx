@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Ban, Flag, History, Lock, RotateCcw, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Users } from "lucide-react";
+import { ArrowLeft, BadgeCheck, Ban, Flag, History, Lock, RotateCcw, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Users } from "lucide-react";
 import { ConfirmDialog } from "@/components/dashboard/account-ui";
 import { usd } from "@/lib/demo-account";
 import { formatDateTime } from "@/lib/i18n";
@@ -21,7 +21,7 @@ import { useReauth } from "./reauth";
 
 interface ListResponse {
   referrals: AdminReferralRow[];
-  totals: { all: number; signedUp: number; pending: number; qualified: number; ineligible: number; flagged: number; verified: number };
+  totals: { all: number; signedUp: number; pending: number; qualified: number; ineligible: number; flagged: number; verified: number; linkOpens: number; browsers: number };
   program: ProgramSettings & { version: number };
   can: { manage: boolean };
 }
@@ -156,7 +156,7 @@ export function LiveAdminReferrals() {
         </div>
         {d ? (
           <p className="text-sm text-muted-foreground tabular-nums">
-            <span className="font-semibold text-foreground">{d.totals.all}</span> referrals · <span className="font-semibold text-foreground">{d.totals.verified}</span> email confirmed · <span className="font-semibold text-foreground">{d.totals.flagged}</span> flagged
+            <span className="font-semibold text-foreground">{d.totals.linkOpens}</span> link opens ({d.totals.browsers} browsers) · <span className="font-semibold text-foreground">{d.totals.all}</span> referrals · <span className="font-semibold text-foreground">{d.totals.qualified}</span> qualified · <span className="font-semibold text-foreground">{d.totals.flagged}</span> flagged
           </p>
         ) : null}
       </header>
@@ -164,7 +164,7 @@ export function LiveAdminReferrals() {
       <div role="note" className="mt-5 flex items-start gap-3 rounded-2xl border border-soon/30 bg-soon-soft/50 p-3.5 text-sm">
         <Lock className="mt-0.5 size-4 shrink-0 text-soon" aria-hidden />
         <p>
-          <span className="font-semibold">Rewards are off.</span> No referral can be qualified and no reward rule can be activated until reward rules, eligibility and accounting controls are approved. Customers see &ldquo;Rewards coming soon&rdquo;.
+          <span className="font-semibold">Rewards are off.</span> A referral qualifies when the referred person confirms their email; qualifying moves no money. No reward rule can be activated and no reward can be issued until reward rules, eligibility and accounting controls are approved.
         </p>
       </div>
 
@@ -357,6 +357,11 @@ function ReferralDetail({ id, canManage, onBack, onChanged }: { id: string; canM
               </button>
             ) : null}
             {r.status === "signed_up" || r.status === "pending" ? (
+              <button type="button" disabled={busy || !r.verifiedAt} aria-describedby={r.verifiedAt ? undefined : "qualify-note"} onClick={() => act({ action: "qualify" }, "Qualified. The referrer has been notified.")} className={quietBtn}>
+                <BadgeCheck className="size-4" aria-hidden /> Qualify
+              </button>
+            ) : null}
+            {r.status === "signed_up" || r.status === "pending" || r.status === "qualified" ? (
               <button type="button" disabled={busy} onClick={() => setRejecting(true)} className={cn(quietBtn, "text-destructive")}>
                 <Ban className="size-4" aria-hidden /> Reject
               </button>
@@ -366,12 +371,11 @@ function ReferralDetail({ id, canManage, onBack, onChanged }: { id: string; canM
                 <RotateCcw className="size-4" aria-hidden /> Restore
               </button>
             ) : null}
-            <button type="button" disabled aria-describedby="qualify-note" className={quietBtn}>
-              <Lock className="size-4" aria-hidden /> Qualify
-            </button>
-            <p id="qualify-note" className="w-full text-xs text-muted-foreground">
-              Qualifying is locked until reward rules and accounting controls are approved.
-            </p>
+            {(r.status === "signed_up" || r.status === "pending") && !r.verifiedAt ? (
+              <p id="qualify-note" className="w-full text-xs text-muted-foreground">
+                Qualifying needs the referred person to confirm their email first.
+              </p>
+            ) : null}
           </>
         ) : (
           <p className="text-sm text-muted-foreground">You can view referrals. Reviewing them needs Referrals: Manage.</p>
@@ -616,10 +620,10 @@ function Rules({ canManage }: { canManage: boolean }) {
 
 function Program({ program, canManage, onSaved }: { program: ProgramSettings & { version: number }; canManage: boolean; onSaved: () => void }) {
   const { guard, dialog } = useReauth();
-  const [value, setValue] = React.useState<ProgramSettings>({ attributionEnabled: program.attributionEnabled, sharingEnabled: program.sharingEnabled });
+  const [value, setValue] = React.useState<ProgramSettings>({ attributionEnabled: program.attributionEnabled, sharingEnabled: program.sharingEnabled, autoQualify: program.autoQualify });
   const [status, setStatus] = React.useState("");
   const [busy, setBusy] = React.useState(false);
-  const dirty = value.attributionEnabled !== program.attributionEnabled || value.sharingEnabled !== program.sharingEnabled;
+  const dirty = value.attributionEnabled !== program.attributionEnabled || value.sharingEnabled !== program.sharingEnabled || value.autoQualify !== program.autoQualify;
   const save = async () => {
     setBusy(true);
     setStatus("");
@@ -636,6 +640,7 @@ function Program({ program, canManage, onSaved }: { program: ProgramSettings & {
   const rows: { key: keyof ProgramSettings; title: string; body: string }[] = [
     { key: "sharingEnabled", title: "Referral sharing", body: "Customers can see and copy their referral link and code." },
     { key: "attributionEnabled", title: "Sign-up attribution", body: "New sign-ups with a valid link or code are recorded as referrals." },
+    { key: "autoQualify", title: "Qualify automatically", body: "A referral with no review signals qualifies as soon as the person confirms their email. Off: every one waits for staff review." },
   ];
   return (
     <section aria-labelledby="program-h" className="max-w-3xl rounded-2xl border bg-card">

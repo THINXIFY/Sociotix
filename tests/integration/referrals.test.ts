@@ -23,7 +23,7 @@ import { sqlState } from "./helpers";
 vi.mock("next/headers", async () => (await import("./auth-helpers")).jarMock());
 vi.mock("next/server", () => ({ connection: async () => {} }));
 
-/* Phase 5G-B referral program against a scratch database. */
+/* Phase 5G-B referral program against a scratch database (REF-01 additions: referrals-ref01.test.ts). */
 const scratch = `socivanta_referrals_test_${Date.now()}`;
 let db: Db;
 let admin: Client;
@@ -108,7 +108,10 @@ describe("attribution at sign-up", () => {
     expect(await verifyEmail(db, token)).toEqual({ status: "verified" });
     const after = await referralOf(ada.id);
     expect(after.verifiedAt).not.toBeNull();
-    expect((await db.select().from(referralEvents).where(eq(referralEvents.referralId, r.id))).map((e) => e.type)).toEqual(["signed_up", "email_verified"]);
+    // REF-01: no review signals and auto-qualify on, so confirming the email qualifies it.
+    expect(after).toMatchObject({ status: "qualified", policyId: null });
+    expect(after.qualifiedAt).not.toBeNull();
+    expect((await db.select().from(referralEvents).where(eq(referralEvents.referralId, r.id))).map((e) => e.type)).toEqual(["signed_up", "email_verified", "qualified"]);
 
     // Refreshing and attributing again for the same person is a no-op.
     expect(await attributeReferral(db, { userId: ada.userId, customerId: ada.id, email }, code, "link")).toEqual({ status: "skipped", reason: "already_referred" });
@@ -191,9 +194,9 @@ describe("customer view", () => {
     const friend = await newCustomer("Grace", "Hopper");
     await attributeReferral(db, { userId: friend.user.id, customerId: friend.customer.id, email: friend.email }, code, "link");
     const s = await ownReferralSummary(db, referrer.customer.id);
-    expect(s).toMatchObject({ code, rewardsEnabled: false, counts: { joined: 1, verified: 0, underReview: 0, qualified: 0 } });
-    expect(s.link).toMatch(new RegExp(`/register\\?ref=${code}$`));
-    expect(s.history).toEqual([expect.objectContaining({ name: "Grace H.", verified: false, status: "signed_up" })]);
+    expect(s).toMatchObject({ code, rewardsEnabled: false, counts: { linkOpens: 0, browsers: 0, joined: 1, verified: 0, pending: 1, underReview: 0, qualified: 0, rejected: 0 } });
+    expect(s.link).toMatch(new RegExp(`/r/${code}$`));
+    expect(s.history).toEqual([expect.objectContaining({ name: "Grace H.", verified: false, status: "signed_up", stage: "pending" })]);
 
     signInAs("customer", referrer.token);
     const res = await call(myReferralsGet);
@@ -255,7 +258,7 @@ describe("staff review and reward safety", () => {
     expect(await sqlState(db.update(referralEvents).set({ type: "x" }).where(eq(referralEvents.referralId, id)))).toBe("SV001");
   });
 
-  it("never qualifies, activates or rewards: server and database both refuse", async () => {
+  it("never qualifies an unconfirmed referral, and never activates or rewards: server and database both refuse", async () => {
     const id = await referred();
     const fin = await makeStaff(db, "finance");
     expect(await codeOf(reviewReferral(db, { userId: fin.user.id }, id, { action: "qualify" }))).toBe("CONFLICT");

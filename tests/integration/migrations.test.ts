@@ -51,16 +51,18 @@ describe("migrations", () => {
   it("applies cleanly and is idempotent", async () => {
     await runMigrations(url);
     const first = await inspect();
-    expect(first.tables).toBe(81);
+    expect(first.tables).toBe(82);
     expect(first.triggers).toBeGreaterThanOrEqual(25);
     expect(first.views).toBe(1);
-    expect(first.applied).toBe(25);
+    expect(first.applied).toBe(26);
     await runMigrations(url);
     expect(await inspect()).toEqual(first);
   });
 
   it("rolls back in reverse order and re-applies", async () => {
     const latest = await inspect();
+    await runFile("drizzle/rollback/0025_referrals_ref01.down.sql");
+    expect(await inspect()).toEqual({ ...latest, tables: 81, applied: 25 }); // referral_link_visits
     await runFile("drizzle/rollback/0024_campaign_planner.down.sql");
     expect(await inspect()).toEqual({ ...latest, tables: 77, applied: 24 }); // campaigns, campaign_milestones, campaign_tasks, campaign_templates and the campaign link on social_posts
     await runFile("drizzle/rollback/0023_brand_kit.down.sql");

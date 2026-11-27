@@ -8,6 +8,7 @@ export const NOTIFICATION_KINDS = [
   { id: "order", label: "Orders" },
   { id: "support", label: "Support" },
   { id: "security", label: "Security" },
+  { id: "referral", label: "Referrals" },
 ] as const;
 
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number]["id"];

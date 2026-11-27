@@ -1,11 +1,13 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { clientInfo, getCustomerSession } from "@/server/auth";
 import { loginCustomer, registerCustomer, requestPasswordReset, resendVerification, resetPassword, verifyEmail } from "@/server/auth/accounts";
 import { type ActionState, clearSessionCookie, formString, safeNext, setSessionCookie, toActionState } from "@/server/auth/cookies";
 import { revokeSession } from "@/server/auth/sessions";
 import { getDb } from "@/server/db/client";
+import { readRefCookie, REF_COOKIE } from "@/server/referrals/link";
 
 /**
  * Customer auth server actions. Next.js checks the Origin of every server
@@ -17,9 +19,15 @@ export async function registerAction(_prev: ActionState, fd: FormData): Promise<
   const name = formString(fd, "name", 80);
   const password = formString(fd, "password", 200);
   const ref = formString(fd, "ref", 40);
-  const referral = ref ? { code: ref, via: fd.get("refVia") === "link" ? ("link" as const) : ("code" as const) } : undefined;
+  // REF-01: "via link" only when the code matches the signed link cookie (or a legacy ?ref link). The person
+  // signing up may remove a remembered code or type another one: that's their own choice.
+  const jar = await cookies();
+  const remembered = readRefCookie(jar.get(REF_COOKIE)?.value);
+  const viaLink = fd.get("refVia") === "link" && (!remembered || remembered === ref.trim().toUpperCase());
+  const referral = ref ? { code: ref, via: viaLink ? ("link" as const) : ("code" as const) } : undefined;
   try {
     await registerCustomer(getDb(), { name, email, password, referral }, await clientInfo());
+    jar.delete(REF_COOKIE);
     return { done: true, email };
   } catch (e) {
     return toActionState(e, { email, data: { name, ref } });

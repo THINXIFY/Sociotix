@@ -1,15 +1,16 @@
 import "server-only";
 import { randomBytes } from "node:crypto";
-import { and, count, desc, eq, gte, ilike, isNull, like, max, or, type SQL, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, ilike, inArray, isNull, like, lt, max, or, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
-import { type AdminReferralRow, type OwnReferralSummary, type ProgramSettings, REFERRAL_FLAGS, type ReferralFlag, type ReferralStatus } from "@/lib/referrals";
+import { type AdminReferralRow, customerStage, type OwnReferralSummary, type ProgramSettings, REFERRAL_FLAGS, type ReferralFlag, type ReferralStatus, VERIFY_DAYS } from "@/lib/referrals";
 import { audit } from "../audit";
 import { hit } from "../auth/rate-limit";
 import type { Db, Executor } from "../db/client";
-import { auditLog, customers, platformSettings, referralCodes, referralEvents, referralPolicies, referrals, sessions, users } from "../db/schema";
+import { auditLog, customers, platformSettings, referralCodes, referralEvents, referralLinkVisits, referralPolicies, referrals, sessions, users } from "../db/schema";
 import { getEnv } from "../env";
 import { AppError, errors } from "../errors";
+import { notifyUser } from "../support/notifications";
 
 /*
  * Referral program (Phase 5G-B): codes, sign-up attribution and review.
@@ -20,9 +21,14 @@ import { AppError, errors } from "../errors";
  *  - Review signals (same network, similar email, high volume) only flag a
  *    referral for staff. Nothing is rejected automatically, and no device
  *    fingerprinting is used: only the sign-up IP the server already logs.
- *  - Rewards are off. No referral can be qualified, no policy can be
- *    activated and no reward row can be written (database guard SV014).
- *    Nothing here touches wallets, the ledger or orders.
+ *  - REF-01: a referral qualifies once the referred customer confirms their
+ *    email within VERIFY_DAYS of signing up (automatically when it has no
+ *    review flags and auto-qualify is on, otherwise by staff). Unconfirmed
+ *    referrals expire after that window. The database refuses "qualified"
+ *    without a verification date.
+ *  - Rewards are off. No policy can be activated and no reward row can be
+ *    written (database guard SV014). Qualifying moves no money: nothing here
+ *    touches wallets, the ledger or orders.
  */
 
 type Client = { ip?: string | null; userAgent?: string | null };
@@ -33,15 +39,16 @@ type Staff = { userId: string };
 /* -------------------------------------------------------------------------- */
 
 export const PROGRAM_KEY = "referrals.program";
-export const DEFAULT_PROGRAM: ProgramSettings = { attributionEnabled: true, sharingEnabled: true };
-const programSchema = z.strictObject({ attributionEnabled: z.boolean(), sharingEnabled: z.boolean() });
+export const DEFAULT_PROGRAM: ProgramSettings = { attributionEnabled: true, sharingEnabled: true, autoQualify: true };
+// autoQualify (REF-01) defaults to on for settings saved before it existed.
+const programSchema = z.strictObject({ attributionEnabled: z.boolean(), sharingEnabled: z.boolean(), autoQualify: z.boolean().optional().default(true) });
 
 export async function loadProgram(db: Executor): Promise<ProgramSettings & { version: number }> {
   const [row] = await db.select().from(platformSettings).where(eq(platformSettings.key, PROGRAM_KEY)).limit(1);
   if (!row) return { ...DEFAULT_PROGRAM, version: 0 };
   const parsed = programSchema.safeParse(row.value);
   // An unreadable stored value fails closed: no new attributions or sharing until an admin saves valid settings.
-  return parsed.success ? { ...parsed.data, version: row.version } : { attributionEnabled: false, sharingEnabled: false, version: row.version };
+  return parsed.success ? { ...parsed.data, version: row.version } : { attributionEnabled: false, sharingEnabled: false, autoQualify: false, version: row.version };
 }
 
 /** Saves program switches with optimistic concurrency. Rewards aren't a switch: they stay off. */
@@ -68,7 +75,8 @@ export const normalizeCode = (raw: unknown) => {
   const v = typeof raw === "string" ? raw.trim().toUpperCase() : "";
   return CODE_FORMAT.test(v) ? v : null;
 };
-export const referralLink = (code: string) => `${getEnv().APP_URL}/register?ref=${encodeURIComponent(code)}`;
+/** The public link (REF-01). /r/CODE checks the code, remembers it for 30 days and continues to sign-up. */
+export const referralLink = (code: string) => `${getEnv().APP_URL}/r/${encodeURIComponent(code)}`;
 
 async function activeCode(db: Executor, customerId: string) {
   const [row] = await db.select({ id: referralCodes.id, code: referralCodes.code }).from(referralCodes).where(and(eq(referralCodes.customerId, customerId), isNull(referralCodes.disabledAt))).limit(1);
@@ -159,19 +167,61 @@ export async function attributeReferral(
     if (!row) return { status: "skipped", reason: "already_referred" } as const;
     await tx.insert(referralEvents).values({ referralId: row.id, type: "signed_up", data: { via, flags }, actorType: "system" });
     await audit(tx, { actorUserId: referee.userId, actorType: "customer", action: "referral.attributed", targetType: "referral", targetId: row.id, after: { via, flags }, ip: client.ip, userAgent: client.userAgent });
+    // No name or email of the friend: they haven't confirmed anything yet.
+    await notifyUser(tx, { userId: owner.userId, kind: "referral", title: "Someone joined with your referral", body: `It counts once they confirm their email (within ${VERIFY_DAYS} days).`, link: "/dashboard/referrals", dedupeKey: `referral-joined:${row.id}` });
     return { status: "attributed" } as const;
   });
 }
 
-/** Notes that a referred customer confirmed their email. A no-op for anyone else or a second call. */
+const VERIFY_MS = VERIFY_DAYS * 86_400_000;
+const EXPIRED_REASON = `Email not confirmed within ${VERIFY_DAYS} days of signing up`;
+
+/** Tells the referrer their referral qualified. Once per referral, however often it's re-qualified. */
+async function notifyQualified(tx: Executor, referralId: string, referrerCustomerId: string) {
+  const [owner] = await tx.select({ userId: customers.userId }).from(customers).where(eq(customers.id, referrerCustomerId)).limit(1);
+  if (owner) await notifyUser(tx, { userId: owner.userId, kind: "referral", title: "A referral qualified", body: "Your friend confirmed their email, so the referral counts.", link: "/dashboard/referrals", dedupeKey: `referral-qualified:${referralId}` });
+}
+
+/**
+ * Called when a customer confirms their email. For a referred customer this records the date and then:
+ * too late → expired (rejected); review flags or auto-qualify off → under review for staff; otherwise qualified.
+ * A no-op for anyone else and for a second call.
+ */
 export async function markReferralVerified(db: Db, userId: string) {
+  const program = await loadProgram(db);
   await db.transaction(async (tx) => {
+    const now = new Date();
     const [row] = await tx
       .update(referrals)
-      .set({ verifiedAt: new Date() })
+      .set({ verifiedAt: now })
       .where(and(isNull(referrals.verifiedAt), sql`${referrals.refereeCustomerId} = (select ${customers.id} from ${customers} where ${customers.userId} = ${userId})`))
+      .returning({ id: referrals.id, status: referrals.status, flags: referrals.flags, attributedAt: referrals.attributedAt, referrerCustomerId: referrals.referrerCustomerId });
+    if (!row) return;
+    await tx.insert(referralEvents).values({ referralId: row.id, type: "email_verified", actorType: "system" });
+    if (row.status !== "signed_up") return;
+    if (now.getTime() - row.attributedAt.getTime() > VERIFY_MS) {
+      await tx.update(referrals).set({ status: "ineligible", ineligibleReason: EXPIRED_REASON }).where(eq(referrals.id, row.id));
+      await tx.insert(referralEvents).values({ referralId: row.id, type: "expired", data: { from: "signed_up" }, actorType: "system" });
+    } else if ((row.flags ?? []).length || !program.autoQualify) {
+      await tx.update(referrals).set({ status: "pending" }).where(eq(referrals.id, row.id));
+      await tx.insert(referralEvents).values({ referralId: row.id, type: "marked_review", data: { from: "signed_up", flags: row.flags ?? [] }, actorType: "system" });
+    } else {
+      await tx.update(referrals).set({ status: "qualified", qualifiedAt: now }).where(eq(referrals.id, row.id));
+      await tx.insert(referralEvents).values({ referralId: row.id, type: "qualified", data: { from: "signed_up" }, actorType: "system" });
+      await notifyQualified(tx, row.id, row.referrerCustomerId);
+    }
+  });
+}
+
+/** Referrals whose friend never confirmed their email in time become rejected ("expired"). Idempotent. */
+export async function expireStaleReferrals(db: Db, now = new Date()) {
+  await db.transaction(async (tx) => {
+    const expired = await tx
+      .update(referrals)
+      .set({ status: "ineligible", ineligibleReason: EXPIRED_REASON })
+      .where(and(eq(referrals.status, "signed_up"), isNull(referrals.verifiedAt), lt(referrals.attributedAt, new Date(now.getTime() - VERIFY_MS))))
       .returning({ id: referrals.id });
-    if (row) await tx.insert(referralEvents).values({ referralId: row.id, type: "email_verified", actorType: "system" });
+    if (expired.length) await tx.insert(referralEvents).values(expired.map((r) => ({ referralId: r.id, type: "expired", data: { from: "signed_up" }, actorType: "system" as const })));
   });
 }
 
@@ -188,6 +238,7 @@ export const shortName = (first: string, last: string) => {
 };
 
 export async function ownReferralSummary(db: Db, customerId: string): Promise<OwnReferralSummary> {
+  await expireStaleReferrals(db);
   const program = await loadProgram(db);
   const code = program.sharingEnabled ? await getOrCreateCode(db, customerId) : ((await activeCode(db, customerId))?.code ?? null);
   const rows = await db
@@ -197,18 +248,31 @@ export async function ownReferralSummary(db: Db, customerId: string): Promise<Ow
     .where(eq(referrals.referrerCustomerId, customerId))
     .orderBy(desc(referrals.attributedAt))
     .limit(200);
+  // Opens of every code this customer has had (replaced codes keep their history). Browsers, never people.
+  const [opens] = await db
+    .select({ linkOpens: sql<number>`coalesce(sum(${referralLinkVisits.visits}), 0)`.mapWith(Number), browsers: count() })
+    .from(referralLinkVisits)
+    .where(inArray(referralLinkVisits.codeId, db.select({ id: referralCodes.id }).from(referralCodes).where(eq(referralCodes.customerId, customerId))));
+  const history = rows.map((r) => {
+    const s = customerStage(r.status as ReferralStatus, Boolean(r.verifiedAt));
+    return { id: r.id.slice(0, 8), name: shortName(r.first, r.last), joinedAt: r.at.toISOString(), verified: Boolean(r.verifiedAt), status: r.status as ReferralStatus, stage: s.stage, detail: s.detail };
+  });
   return {
     code: program.sharingEnabled ? code : null,
     link: program.sharingEnabled && code ? referralLink(code) : null,
-    program: { attributionEnabled: program.attributionEnabled, sharingEnabled: program.sharingEnabled },
+    program: { attributionEnabled: program.attributionEnabled, sharingEnabled: program.sharingEnabled, autoQualify: program.autoQualify },
     rewardsEnabled: false,
     counts: {
+      linkOpens: opens?.linkOpens ?? 0,
+      browsers: opens?.browsers ?? 0,
       joined: rows.length,
       verified: rows.filter((r) => r.verifiedAt).length,
+      pending: history.filter((h) => h.stage === "pending").length,
       underReview: rows.filter((r) => r.status === "pending").length,
-      qualified: rows.filter((r) => r.status === "qualified").length,
+      qualified: history.filter((h) => h.stage === "qualified").length,
+      rejected: history.filter((h) => h.stage === "rejected").length,
     },
-    history: rows.map((r) => ({ id: r.id.slice(0, 8), name: shortName(r.first, r.last), joinedAt: r.at.toISOString(), verified: Boolean(r.verifiedAt), status: r.status as ReferralStatus })),
+    history,
   };
 }
 
@@ -230,6 +294,7 @@ const fullName = (c: { firstName: string; lastName: string }) => `${c.firstName}
 
 export async function adminReferrals(db: Db, raw: z.input<typeof adminListQuery>) {
   const q = adminListQuery.parse(raw);
+  await expireStaleReferrals(db);
   const filters: SQL[] = [];
   if (q.status === "flagged") filters.push(sql`jsonb_array_length(${referrals.flags}) > 0`);
   else if (q.status !== "all") filters.push(eq(referrals.status, q.status));
@@ -259,6 +324,7 @@ export async function adminReferrals(db: Db, raw: z.input<typeof adminListQuery>
       verified: sql<number>`count(*) filter (where ${referrals.verifiedAt} is not null)`.mapWith(Number),
     })
     .from(referrals);
+  const [links] = await db.select({ linkOpens: sql<number>`coalesce(sum(${referralLinkVisits.visits}), 0)`.mapWith(Number), browsers: count() }).from(referralLinkVisits);
   const list: AdminReferralRow[] = rows.map((x) => ({
     id: x.r.id,
     status: x.r.status as ReferralStatus,
@@ -270,7 +336,7 @@ export async function adminReferrals(db: Db, raw: z.input<typeof adminListQuery>
     referrer: { ref: x.referrer.publicRef, name: fullName(x.referrer), email: x.referrerEmail },
     referee: { ref: x.referee.publicRef, name: fullName(x.referee), email: x.refereeEmail },
   }));
-  return { referrals: list, totals };
+  return { referrals: list, totals: { ...totals, linkOpens: links?.linkOpens ?? 0, browsers: links?.browsers ?? 0 } };
 }
 
 export async function adminReferral(db: Db, id: string) {
@@ -317,30 +383,47 @@ export const reviewSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("qualify") }),
 ]);
 
-const TRANSITIONS: Record<"review" | "reject" | "restore", { from: ReferralStatus[]; to: ReferralStatus; event: string }> = {
+const TRANSITIONS: Record<"review" | "reject" | "restore" | "qualify", { from: ReferralStatus[]; to: ReferralStatus; event: string }> = {
   review: { from: ["signed_up"], to: "pending", event: "marked_review" },
-  reject: { from: ["signed_up", "pending"], to: "ineligible", event: "rejected" },
+  // A qualified referral can still be rejected (a dispute, or a duplicate found later). It moves no money.
+  reject: { from: ["signed_up", "pending", "qualified"], to: "ineligible", event: "rejected" },
   restore: { from: ["pending", "ineligible"], to: "signed_up", event: "restored" },
+  qualify: { from: ["signed_up", "pending"], to: "qualified", event: "qualified" },
 };
 
-/** Staff review. Qualifying is refused while no approved, active reward policy exists (and the database enforces it). */
+/**
+ * Staff review. Each change locks the row and checks its current status, so two reviewers can't apply the same
+ * change twice. Qualifying needs a confirmed email and an active referred account (the database also refuses
+ * "qualified" without a verification date). No step creates a reward, credit or payout.
+ */
 export async function reviewReferral(db: Db, staff: Staff, id: string, raw: unknown, client: Client = {}) {
   if (!z.uuid().safeParse(id).success) throw errors.notFound("That referral");
   const input = reviewSchema.parse(raw);
-  if (input.action === "qualify") {
-    const [active] = await db.select({ id: referralPolicies.id }).from(referralPolicies).where(eq(referralPolicies.status, "active")).limit(1);
-    if (!active) throw errors.conflict("Referrals can't be qualified yet. Qualification needs approved reward rules and accounting controls, which don't exist.");
-    throw errors.conflict("Qualification isn't available in this phase.");
-  }
   const t = TRANSITIONS[input.action];
   await db.transaction(async (tx) => {
-    const [r] = await tx.select({ status: referrals.status }).from(referrals).where(eq(referrals.id, id)).for("update").limit(1);
+    const [r] = await tx
+      .select({ status: referrals.status, verifiedAt: referrals.verifiedAt, referrerCustomerId: referrals.referrerCustomerId, refereeStatus: users.status })
+      .from(referrals)
+      .innerJoin(customers, eq(customers.id, referrals.refereeCustomerId))
+      .innerJoin(users, eq(users.id, customers.userId))
+      .where(eq(referrals.id, id))
+      .for("update", { of: referrals })
+      .limit(1);
     if (!r) throw errors.notFound("That referral");
     if (!t.from.includes(r.status as ReferralStatus)) throw errors.conflict("This referral has changed. Reload to see its current status.");
+    if (input.action === "qualify") {
+      if (!r.verifiedAt) throw errors.conflict("This person hasn't confirmed their email yet, so the referral can't qualify.");
+      if (r.refereeStatus !== "active") throw errors.conflict("The referred account isn't active, so the referral can't qualify.");
+    }
     const reason = input.action === "reject" ? input.reason : null;
-    await tx.update(referrals).set({ status: t.to, ineligibleReason: reason, reviewedBy: staff.userId, reviewedAt: new Date() }).where(eq(referrals.id, id));
+    const now = new Date();
+    await tx
+      .update(referrals)
+      .set({ status: t.to, ineligibleReason: reason, reviewedBy: staff.userId, reviewedAt: now, ...(input.action === "qualify" ? { qualifiedAt: now } : input.action === "reject" || input.action === "restore" ? { qualifiedAt: null } : {}) })
+      .where(eq(referrals.id, id));
     await tx.insert(referralEvents).values({ referralId: id, type: t.event, data: reason ? { from: r.status, reason } : { from: r.status }, actorType: "staff", actorId: staff.userId });
     await audit(tx, { actorUserId: staff.userId, actorType: "staff", action: `referral.${t.event}`, targetType: "referral", targetId: id, before: { status: r.status }, after: { status: t.to, ...(reason ? { reason } : {}) }, ip: client.ip, userAgent: client.userAgent });
+    if (input.action === "qualify") await notifyQualified(tx, id, r.referrerCustomerId);
   });
 }
 

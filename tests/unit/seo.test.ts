@@ -74,7 +74,7 @@ describe("sitemap and robots", () => {
     process.env.APP_URL = "https://sociotix.com";
     const r = robotsFor("production");
     const rule = Array.isArray(r.rules) ? r.rules[0] : r.rules;
-    expect(rule).toMatchObject({ userAgent: "*", allow: "/", disallow: ["/dashboard", "/admin", "/api/", "/dev/"] });
+    expect(rule).toMatchObject({ userAgent: "*", allow: "/", disallow: ["/dashboard", "/admin", "/api/", "/dev/", "/r/"] });
     expect(r.sitemap).toBe("https://sociotix.com/sitemap.xml");
     // Sign-in pages stay crawlable so their noindex is seen.
     expect(JSON.stringify(rule)).not.toMatch(/login|register/);
