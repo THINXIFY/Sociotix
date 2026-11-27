@@ -6,7 +6,8 @@ import { BadgeCheck, BookOpen, Check, CircleX, Clock, Copy, Gift, Link2, Lock, t
 import { ConfirmDialog } from "@/components/dashboard/account-ui";
 import { api, ApiError } from "@/lib/live-account";
 import { formatDate } from "@/lib/i18n";
-import { ATTRIBUTION_DAYS, MILESTONES, type OwnReferralSummary, type ReferralStage, STAGE_META, VERIFY_DAYS } from "@/lib/referrals";
+import { ATTRIBUTION_DAYS, type OwnReferralSummary as Summary, type ReferralStage, STAGE_META, VERIFY_DAYS } from "@/lib/referrals";
+import { type BenefitType, type CustomerRewardState, type OwnRewards, REWARD_STATUS_META } from "@/lib/rewards";
 import { cn } from "@/lib/utils";
 
 /*
@@ -28,6 +29,8 @@ const STAGE_TONE: Record<ReferralStage, string> = {
 };
 const noop = () => () => {};
 const message = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : "That didn't work. Please try again.");
+/** The referrals response, with My rewards (REF-02). */
+type Data = Summary & { rewards: OwnRewards };
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 function ReferralChip({ stage }: { stage: ReferralStage }) {
@@ -35,12 +38,12 @@ function ReferralChip({ stage }: { stage: ReferralStage }) {
 }
 
 export function LiveReferrals() {
-  const [data, setData] = React.useState<OwnReferralSummary | null>(null);
+  const [data, setData] = React.useState<Data | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [n, setN] = React.useState(0);
   React.useEffect(() => {
     let cancelled = false;
-    api<OwnReferralSummary>("/api/account/referrals").then(
+    api<Data>("/api/account/referrals").then(
       (d) => {
         if (cancelled) return;
         setData(d);
@@ -90,7 +93,7 @@ export function LiveReferrals() {
   );
 }
 
-function Loaded({ data, onChange }: { data: OwnReferralSummary; onChange: (d: OwnReferralSummary) => void }) {
+function Loaded({ data, onChange }: { data: Data; onChange: (d: Data) => void }) {
   return (
     <>
       <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
@@ -101,7 +104,7 @@ function Loaded({ data, onChange }: { data: OwnReferralSummary; onChange: (d: Ow
       <div className="mt-4 grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem] lg:grid-rows-[auto_1fr]">
         <History data={data} />
         <aside className="min-w-0 space-y-4 lg:sticky lg:top-24 lg:row-span-2 lg:self-start">
-          <Milestones qualified={data.counts.qualified} />
+          <Milestones rewards={data.rewards} />
           <HowItWorks />
         </aside>
         <Faq />
@@ -127,7 +130,7 @@ function shareTargets(link: string) {
   ];
 }
 
-function ShareCard({ data, onChange }: { data: OwnReferralSummary; onChange: (d: OwnReferralSummary) => void }) {
+function ShareCard({ data, onChange }: { data: Data; onChange: (d: Data) => void }) {
   const [copied, setCopied] = React.useState<"link" | "code" | null>(null);
   const [status, setStatus] = React.useState("");
   const [confirm, setConfirm] = React.useState(false);
@@ -168,7 +171,8 @@ function ShareCard({ data, onChange }: { data: OwnReferralSummary; onChange: (d:
   const regenerate = async () => {
     setBusy(true);
     try {
-      onChange(await api<OwnReferralSummary>("/api/account/referrals/code", { method: "POST", body: "{}" }));
+      // The new-code response has no rewards; keep the ones already shown.
+      onChange({ ...data, ...(await api<Summary>("/api/account/referrals/code", { method: "POST", body: "{}" })) });
       setStatus("You have a new referral code. Your old link no longer works for new sign-ups.");
     } catch (e) {
       setStatus(message(e));
@@ -260,7 +264,7 @@ function ShareCard({ data, onChange }: { data: OwnReferralSummary; onChange: (d:
 /*  Progress                                                                  */
 /* -------------------------------------------------------------------------- */
 
-function Progress({ data }: { data: OwnReferralSummary }) {
+function Progress({ data }: { data: Data }) {
   const items: { icon: LucideIcon; label: string; value: number; tone: string }[] = [
     { icon: UserPlus, label: "Joined", value: data.counts.joined, tone: cn("bg-primary/[0.08] dark:bg-primary/20", accent) },
     { icon: Clock, label: "Pending", value: data.counts.pending, tone: "bg-soon-soft text-soon" },
@@ -301,7 +305,7 @@ const FILTERS: { id: "all" | ReferralStage; label: string }[] = [
   { id: "rejected", label: "Rejected" },
 ];
 
-function History({ data }: { data: OwnReferralSummary }) {
+function History({ data }: { data: Data }) {
   const [filter, setFilter] = React.useState<"all" | ReferralStage>("all");
   const rows = filter === "all" ? data.history : data.history.filter((r) => r.stage === filter);
   const countOf = (id: "all" | ReferralStage) => (id === "all" ? data.history.length : data.history.filter((r) => r.stage === id).length);
@@ -371,18 +375,27 @@ function History({ data }: { data: OwnReferralSummary }) {
 /*  Milestones, how it works, FAQ                                             */
 /* -------------------------------------------------------------------------- */
 
-/** Badge names for each milestone. Recognition only: no reward, credit or benefit is attached or promised. */
-const MILESTONE_NAME: Record<(typeof MILESTONES)[number], string> = { 1: "First referral", 5: "Connector", 10: "Champion", 25: "Ambassador" };
 const friends = (n: number) => `${n} ${n === 1 ? "friend" : "friends"}`;
+const COMING_LABEL: Record<BenefitType, string> = { badge: "Badges", premium_access: "Premium access", discount: "Discounts", credit: "Sociotix credits" };
+const STATE_TONE: Record<CustomerRewardState, string> = {
+  locked: "text-muted-foreground",
+  pending_review: "bg-soon-soft text-soon",
+  earned: "bg-ok-soft text-ok",
+  redeemed: "bg-primary/[0.1] text-primary dark:bg-primary/20 dark:text-[#c4b5ff]",
+  expired: "bg-secondary text-secondary-foreground",
+  revoked: "bg-off-soft text-off",
+};
 
 /**
- * Badges (the rewards area). Plain language: a friend counts once they've signed up and confirmed their email
- * (a qualified referral). Recognition only: no amounts, credits or promises until a rewards program is approved.
+ * My rewards (REF-02): the live reward rules with this customer's state for each. Only real rules and real
+ * states; no amounts, balances or "claim" buttons (nothing can be redeemed). A friend counts once they've signed
+ * up with the link and confirmed their email (a qualified referral).
  */
-function Milestones({ qualified }: { qualified: number }) {
-  const next = MILESTONES.find((m) => qualified < m) ?? null;
-  const prev = [...MILESTONES].reverse().find((m) => qualified >= m) ?? 0;
-  const pct = next === null ? 100 : Math.round(((qualified - prev) / (next - prev)) * 100);
+function Milestones({ rewards }: { rewards: OwnRewards }) {
+  const { qualified, items } = rewards;
+  const next = items.filter((i) => i.state === "locked").sort((a, b) => a.threshold - b.threshold)[0] ?? null;
+  const prev = items.filter((i) => i.threshold <= qualified).reduce((m, i) => Math.max(m, i.threshold), 0);
+  const pct = next ? Math.round(((qualified - prev) / Math.max(1, next.threshold - prev)) * 100) : 100;
 
   return (
     <section aria-labelledby="rewards-heading" className={cn(card, "overflow-hidden")}>
@@ -391,61 +404,77 @@ function Milestones({ qualified }: { qualified: number }) {
           <span className={cn("grid size-8 place-items-center rounded-xl bg-primary/[0.08] dark:bg-primary/20", accent)} aria-hidden>
             <Trophy className="size-4" />
           </span>
-          Your badges
+          My rewards
         </h2>
-        <p className="mt-2 text-[0.82rem] text-pretty text-muted-foreground">Unlock a badge as more friends join. A friend counts once they sign up with your link and confirm their email.</p>
+        <p className="mt-2 text-[0.82rem] text-pretty text-muted-foreground">Unlock rewards as more friends join. A friend counts once they sign up with your link and confirm their email.</p>
 
-        <div className="mt-4 rounded-2xl border bg-surface p-4 dark:border-transparent">
-          <p className="text-sm">
-            You&apos;ve referred <span className="font-heading text-base font-extrabold tabular-nums">{friends(qualified)}</span>
-          </p>
-          {next === null ? (
-            <p className="mt-1 text-[0.82rem] font-semibold text-ok">You&apos;ve unlocked every badge. Thank you!</p>
-          ) : (
-            <>
-              <p className="mt-1 text-[0.82rem] text-muted-foreground">
-                Refer <span className="font-semibold text-foreground">{friends(next - qualified).replace("friends", "more friends").replace(/ friend$/, " more friend")}</span> to unlock <span className="font-semibold text-foreground">{MILESTONE_NAME[next]}</span>.
+        {items.length === 0 ? (
+          <div className="mt-4 rounded-2xl border border-dashed p-5 text-center">
+            <p className="font-semibold">No rewards are running right now</p>
+            <p className="mt-1 text-[0.82rem] text-muted-foreground">Your referrals still count. When a reward starts, your progress is already saved.</p>
+          </div>
+        ) : (
+          <>
+            <div className="mt-4 rounded-2xl border bg-surface p-4 dark:border-transparent">
+              <p className="text-sm">
+                You&apos;ve referred <span className="font-heading text-base font-extrabold tabular-nums">{friends(qualified)}</span>
               </p>
-              <div className="mt-3 flex items-center gap-3">
-                <div role="progressbar" aria-label={`Progress to the ${MILESTONE_NAME[next]} badge`} aria-valuemin={0} aria-valuemax={next} aria-valuenow={qualified} className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
-                  <div className="h-full rounded-full bg-primary transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${Math.max(pct, qualified > 0 ? 4 : 0)}%` }} />
-                </div>
-                <span className="shrink-0 text-[0.78rem] font-semibold tabular-nums">
-                  {qualified} / {next}
-                </span>
-              </div>
-            </>
-          )}
-        </div>
+              {next ? (
+                <>
+                  <p className="mt-1 text-[0.82rem] text-muted-foreground">
+                    Refer <span className="font-semibold text-foreground">{next.toGo === 1 ? "1 more friend" : `${next.toGo} more friends`}</span> to unlock <span className="font-semibold text-foreground">{next.name}</span>.
+                  </p>
+                  <div className="mt-3 flex items-center gap-3">
+                    <div role="progressbar" aria-label={`Progress to ${next.name}`} aria-valuemin={0} aria-valuemax={next.threshold} aria-valuenow={qualified} className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
+                      <div className="h-full rounded-full bg-primary transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${Math.max(pct, qualified > 0 ? 4 : 0)}%` }} />
+                    </div>
+                    <span className="shrink-0 text-[0.78rem] font-semibold tabular-nums">
+                      {qualified} / {next.threshold}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <p className="mt-1 text-[0.82rem] font-semibold text-ok">You&apos;ve unlocked every reward. Thank you!</p>
+              )}
+            </div>
 
-        <ul className="mt-4 space-y-2">
-          {MILESTONES.map((m) => {
-            const done = qualified >= m;
-            const isNext = m === next;
-            return (
-              <li key={m} className={cn("flex items-center gap-3 rounded-xl border p-2.5", isNext && "border-primary/40 bg-primary/[0.04] dark:bg-primary/10", !done && !isNext && "border-dashed")}>
-                <span
-                  aria-hidden
-                  className={cn("grid size-9 shrink-0 place-items-center rounded-full", done ? "bg-primary text-primary-foreground" : isNext ? cn("bg-primary/[0.1] dark:bg-primary/20", accent) : "bg-muted text-muted-foreground")}
-                >
-                  {done ? <Check className="size-4" /> : isNext ? <Trophy className="size-4" /> : <Lock className="size-3.5" />}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className={cn("text-sm font-semibold", !done && !isNext && "text-muted-foreground")}>{MILESTONE_NAME[m]}</p>
-                  <p className="text-[0.75rem] text-muted-foreground">Refer {friends(m)}</p>
-                </div>
-                <span
-                  className={cn(
-                    "shrink-0 rounded-full px-2 py-0.5 text-[0.7rem] font-semibold",
-                    done ? "bg-ok-soft text-ok" : isNext ? cn("bg-primary/[0.1] dark:bg-primary/20", accent) : "text-muted-foreground",
-                  )}
-                >
-                  {done ? "Unlocked" : isNext ? `${m - qualified} to go` : "Locked"}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
+            <ul className="mt-4 space-y-2">
+              {items.map((i) => {
+                const isNext = next?.key === i.key;
+                const done = i.state === "earned" || i.state === "redeemed";
+                const label = i.state === "locked" ? (isNext ? `${i.toGo} to go` : "Locked") : REWARD_STATUS_META[i.state].label;
+                const line =
+                  i.state === "earned" && i.earnedAt
+                    ? `Unlocked ${formatDate(i.earnedAt, { year: true })}${i.expiresAt ? ` · ends ${formatDate(i.expiresAt, { year: true })}` : ""}`
+                    : i.state === "pending_review"
+                      ? "Reached. We're confirming it."
+                      : i.state === "revoked"
+                        ? "Removed: it no longer meets the program rules."
+                        : i.state === "expired"
+                          ? "This reward has ended."
+                          : `Refer ${friends(i.threshold)}`;
+                return (
+                  <li key={i.key} className={cn("flex items-center gap-3 rounded-xl border p-2.5", isNext && "border-primary/40 bg-primary/[0.04] dark:bg-primary/10", i.state === "locked" && !isNext && "border-dashed")}>
+                    <span aria-hidden className={cn("grid size-9 shrink-0 place-items-center rounded-full", done ? "bg-primary text-primary-foreground" : isNext ? cn("bg-primary/[0.1] dark:bg-primary/20", accent) : "bg-muted text-muted-foreground")}>
+                      {done ? <Check className="size-4" /> : i.state === "locked" && !isNext ? <Lock className="size-3.5" /> : <Trophy className="size-4" />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className={cn("text-sm font-semibold", i.state === "locked" && !isNext && "text-muted-foreground")}>{i.name}</p>
+                      <p className="text-[0.75rem] text-pretty text-muted-foreground">{line}</p>
+                    </div>
+                    <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[0.7rem] font-semibold", isNext ? cn("bg-primary/[0.1] dark:bg-primary/20", accent) : STATE_TONE[i.state])}>{label}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+
+        {rewards.comingLater.length ? (
+          <p className="mt-4 text-[0.78rem] text-pretty text-muted-foreground">
+            <span className="font-semibold text-foreground">Coming later:</span> {rewards.comingLater.map((t) => COMING_LABEL[t]).join(", ")}. Not available yet.
+          </p>
+        ) : null}
       </div>
 
       <div className="flex gap-3 border-t bg-surface px-5 py-4 text-[0.8rem] text-pretty text-muted-foreground">

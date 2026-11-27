@@ -11,6 +11,7 @@ import { auditLog, customers, platformSettings, referralCodes, referralEvents, r
 import { getEnv } from "../env";
 import { AppError, errors } from "../errors";
 import { notifyUser } from "../support/notifications";
+import { evaluateRewards } from "./rewards";
 
 /*
  * Referral program (Phase 5G-B): codes, sign-up attribution and review.
@@ -234,6 +235,7 @@ export async function markReferralVerified(db: Db, userId: string) {
       await tx.update(referrals).set({ status: "qualified", qualifiedAt: now }).where(eq(referrals.id, row.id));
       await tx.insert(referralEvents).values({ referralId: row.id, type: "qualified", data: { from: "signed_up" }, actorType: "system" });
       await notifyQualified(tx, row.id, row.referrerCustomerId);
+      await evaluateRewards(tx, row.referrerCustomerId); // REF-02: milestones
     }
   });
 }
@@ -449,6 +451,8 @@ export async function reviewReferral(db: Db, staff: Staff, id: string, raw: unkn
     await tx.insert(referralEvents).values({ referralId: id, type: t.event, data: reason ? { from: r.status, reason } : { from: r.status }, actorType: "staff", actorId: staff.userId });
     await audit(tx, { actorUserId: staff.userId, actorType: "staff", action: `referral.${t.event}`, targetType: "referral", targetId: id, before: { status: r.status }, after: { status: t.to, ...(reason ? { reason } : {}) }, ip: client.ip, userAgent: client.userAgent });
     if (input.action === "qualify") await notifyQualified(tx, id, r.referrerCustomerId);
+    // REF-02: qualifying can unlock a milestone; rejecting a qualified referral can take one back.
+    await evaluateRewards(tx, r.referrerCustomerId);
   });
 }
 

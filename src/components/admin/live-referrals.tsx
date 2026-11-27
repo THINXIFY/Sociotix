@@ -2,21 +2,20 @@
 
 import * as React from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, BadgeCheck, Ban, Flag, History, Lock, RotateCcw, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Users } from "lucide-react";
+import { ArrowLeft, BadgeCheck, Ban, Flag, History, Lock, type LucideIcon, MousePointerClick, RotateCcw, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Trophy, UserPlus, Users, X } from "lucide-react";
 import { ConfirmDialog } from "@/components/dashboard/account-ui";
-import { usd } from "@/lib/demo-account";
 import { formatDateTime } from "@/lib/i18n";
 import { api, ApiError } from "@/lib/live-account";
 import { type AdminReferralRow, EVENT_LABEL, FLAG_LABEL, type ProgramSettings, REFERRAL_STATUS_META, REJECT_REASONS, type ReferralFlag, type ReferralStatus } from "@/lib/referrals";
 import { cn } from "@/lib/utils";
 import { SelectInput } from "./form";
+import { RewardsPanel } from "./referral-rewards";
 import { useReauth } from "./reauth";
 
 /*
- * Live Admin Referrals (5G-B). Review sign-ups made with referral links,
- * keep draft reward rules and switch attribution or sharing on or off. The
- * server enforces Referrals: View / Manage, re-authentication for program
- * settings and the audit trail. Rewards can't be activated from here.
+ * Admin Referrals (5G-B, REF-01, REF-02): summary cards, then four tabs: Referrals (review sign-ups), Rewards
+ * (reward rules and customers' rewards), Settings (program switches) and History (audit). The server enforces
+ * Referrals: View / Manage, re-authentication for sensitive changes and the audit trail. Nothing moves money.
  */
 
 interface ListResponse {
@@ -42,35 +41,20 @@ interface Detail {
   referee: { ref: string; name: string; email: string; joinedAt: string };
   events: { type: string; data: Record<string, unknown>; actor: string; at: string }[];
 }
-interface Rule {
-  id: string;
-  version: number;
-  status: "draft" | "active" | "retired";
-  rewardType: "fixed" | "percent";
-  fixedCents: number | null;
-  percentBp: number | null;
-  capCents: number | null;
-  minSpendCents: number;
-  qualifyingDays: number;
-  holdDays: number;
-  minOrders: number;
-  maxPerReferrer: number | null;
-  createdBy: string | null;
-  createdAt: string;
-}
-
+// "program" stays the URL value for Settings so existing links keep working.
 const TABS = [
   ["referrals", "Referrals", Users],
-  ["rules", "Reward rules", Sparkles],
-  ["program", "Program", SlidersHorizontal],
+  ["rewards", "Rewards", Trophy],
+  ["program", "Settings", SlidersHorizontal],
   ["history", "History", History],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 const FILTERS = [
   ["all", "All", "all"],
+  ["pending", "Needs review", "pending"],
   ["flagged", "Flagged", "flagged"],
   ["signed_up", "Signed up", "signedUp"],
-  ["pending", "Under review", "pending"],
+  ["qualified", "Qualified", "qualified"],
   ["ineligible", "Rejected", "ineligible"],
 ] as const;
 const STATUS_TONE: Record<ReferralStatus, string> = {
@@ -119,6 +103,29 @@ function Failed({ error, retry }: { error: string; retry: () => void }) {
   );
 }
 
+function Kpi({ icon: Icon, label, value, note, tone, onClick, className }: { icon: LucideIcon; label: string; value: number | undefined; note?: string; tone?: "ok" | "warn"; onClick?: () => void; className?: string }) {
+  const body = (
+    <>
+      <span className="flex items-center gap-2 text-[0.8rem] font-medium text-muted-foreground">
+        <span className={cn("grid size-7 place-items-center rounded-lg", tone === "ok" ? "bg-ok-soft text-ok" : tone === "warn" ? "bg-soon-soft text-soon" : "bg-primary/[0.08] text-primary dark:bg-primary/20 dark:text-[#c4b5ff]")} aria-hidden>
+          <Icon className="size-3.5" />
+        </span>
+        {label}
+      </span>
+      <span className="mt-2 block font-heading text-[1.6rem] leading-none font-extrabold tabular-nums">{value ?? "–"}</span>
+      {note ? <span className="mt-1 block text-[0.75rem] text-muted-foreground">{note}</span> : null}
+    </>
+  );
+  const cls = cn("flex min-w-0 flex-col items-start justify-start rounded-2xl border bg-card p-4 text-start", className);
+  return onClick ? (
+    <button type="button" onClick={onClick} className={cn(cls, "transition-colors hover:border-primary/40 focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none")}>
+      {body}
+    </button>
+  ) : (
+    <div className={cls}>{body}</div>
+  );
+}
+
 export function LiveAdminReferrals() {
   const params = useSearchParams();
   const router = useRouter();
@@ -149,52 +156,51 @@ export function LiveAdminReferrals() {
   return (
     <div className="mx-auto max-w-[96rem] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
       <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <p className="text-[0.8rem] font-medium text-muted-foreground">Growth</p>
           <h1 className="font-heading mt-1.5 text-[1.6rem] leading-tight font-extrabold tracking-tight sm:text-[1.9rem]">Referrals</h1>
-          <p className="mt-1 max-w-2xl text-[0.95rem] text-muted-foreground">Sign-ups made with customers&apos; referral links. Signals flag a referral for review; they never reject one.</p>
+          <p className="mt-1 max-w-2xl text-[0.95rem] text-pretty text-muted-foreground">Customers invite friends with their link. A referral counts once the friend confirms their email.</p>
         </div>
-        {d ? (
-          <p className="text-sm text-muted-foreground tabular-nums">
-            <span className="font-semibold text-foreground">{d.totals.linkOpens}</span> link opens ({d.totals.browsers} browsers) · <span className="font-semibold text-foreground">{d.totals.all}</span> referrals · <span className="font-semibold text-foreground">{d.totals.qualified}</span> qualified · <span className="font-semibold text-foreground">{d.totals.flagged}</span> flagged
-          </p>
-        ) : null}
+        <span className="inline-flex h-7 items-center gap-1.5 rounded-full bg-ok-soft px-3 text-[0.78rem] font-semibold text-ok">
+          <Lock className="size-3.5" aria-hidden /> No money moves: badges only
+        </span>
       </header>
 
-      <div role="note" className="mt-5 flex items-start gap-3 rounded-2xl border border-soon/30 bg-soon-soft/50 p-3.5 text-sm">
-        <Lock className="mt-0.5 size-4 shrink-0 text-soon" aria-hidden />
-        <p>
-          <span className="font-semibold">Rewards are off.</span> A referral qualifies when the referred person confirms their email; qualifying moves no money. No reward rule can be activated and no reward can be issued until reward rules, eligibility and accounting controls are approved.
-        </p>
-      </div>
+      <section aria-label="Summary" className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+        <Kpi icon={MousePointerClick} label="Link opens" value={d?.totals.linkOpens} note={d ? `${d.totals.browsers} ${d.totals.browsers === 1 ? "browser" : "browsers"}` : undefined} className="col-span-2 md:col-span-1" />
+        <Kpi icon={UserPlus} label="Sign-ups" value={d?.totals.all} />
+        <Kpi icon={BadgeCheck} label="Qualified" value={d?.totals.qualified} tone="ok" />
+        <Kpi icon={ShieldAlert} label="Needs review" value={d?.totals.pending} tone={d && d.totals.pending > 0 ? "warn" : undefined} onClick={() => (setFilter("pending"), go({ tab: null, referral: null }))} />
+        <Kpi icon={Flag} label="Flagged" value={d?.totals.flagged} tone={d && d.totals.flagged > 0 ? "warn" : undefined} onClick={() => (setFilter("flagged"), go({ tab: null, referral: null }))} />
+      </section>
 
-      <div className="mt-5 -mx-1 flex gap-1 overflow-x-auto px-1 pb-1" role="tablist" aria-label="Referral sections">
+      <div className="mt-6 grid grid-cols-4 gap-1 rounded-full border bg-card p-1 sm:inline-flex" role="tablist" aria-label="Referral sections">
         {TABS.map(([id, label, Icon]) => (
-          <button key={id} type="button" role="tab" id={`tab-${id}`} aria-selected={tab === id} aria-controls={`panel-${id}`} onClick={() => go({ tab: id === "referrals" ? null : id, referral: null })} className={cn("inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none", tab === id ? "bg-graphite text-white dark:bg-white dark:text-graphite" : "text-muted-foreground hover:bg-muted hover:text-foreground")}>
-            <Icon className="size-4" aria-hidden /> {label}
+          <button key={id} type="button" role="tab" id={`tab-${id}`} aria-selected={tab === id} aria-controls={`panel-${id}`} onClick={() => go({ tab: id === "referrals" ? null : id, referral: null })} className={cn("inline-flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-full px-2 text-[0.8rem] font-semibold whitespace-nowrap sm:px-4 sm:text-sm transition-colors focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none sm:flex-none", tab === id ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:bg-muted hover:text-foreground")}>
+            <Icon className="hidden size-4 sm:block" aria-hidden /> {label}
           </button>
         ))}
       </div>
 
       <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="mt-4">
         {tab === "referrals" ? (
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[30rem_minmax(0,1fr)]">
+          <div className={cn("grid grid-cols-1 items-start gap-4", openId && "lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)]")}>
             <section aria-label="Referral list" className={cn("min-w-0 overflow-hidden rounded-2xl border bg-card", openId && "hidden lg:block")}>
-              <div className="space-y-2 border-b p-3">
-                <div className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1" role="radiogroup" aria-label="Filter">
+              <div className="flex flex-col gap-3 border-b p-3 sm:p-4 xl:flex-row xl:items-center xl:justify-between">
+                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Filter">
                   {FILTERS.map(([id, label, key]) => (
-                    <button key={id} type="button" role="radio" aria-checked={filter === id} onClick={() => setFilter(id)} className={cn("inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[0.8rem] font-semibold whitespace-nowrap transition-colors", filter === id ? "bg-graphite text-white dark:bg-white dark:text-graphite" : "text-muted-foreground hover:bg-muted hover:text-foreground")}>
+                    <button key={id} type="button" role="radio" aria-checked={filter === id} onClick={() => setFilter(id)} className={cn("inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[0.8rem] font-semibold whitespace-nowrap transition-colors focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none", filter === id ? "border-primary bg-primary/[0.08] text-primary dark:bg-primary/20 dark:text-[#c4b5ff]" : "border-transparent bg-muted text-muted-foreground hover:text-foreground")}>
                       {label}
-                      {d ? <span className="text-[0.7rem] tabular-nums opacity-80">{d.totals[key]}</span> : null}
+                      {d ? <span className="rounded-full bg-background/70 px-1.5 text-[0.7rem] tabular-nums dark:bg-black/20">{d.totals[key]}</span> : null}
                     </button>
                   ))}
                 </div>
-                <div className="relative">
+                <div className="relative xl:w-80">
                   <label htmlFor="ar-search" className="sr-only">
                     Search referrals
                   </label>
                   <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-                  <input id="ar-search" type="search" value={q} onChange={(e) => setQ(e.target.value)} maxLength={80} placeholder="Code, email or customer reference" className={cn(field, "h-10 ps-9")} />
+                  <input id="ar-search" type="search" value={q} onChange={(e) => setQ(e.target.value)} maxLength={80} placeholder="Search code, email or customer" className={cn(field, "h-9 ps-9")} />
                 </div>
               </div>
               {list.error ? (
@@ -202,52 +208,78 @@ export function LiveAdminReferrals() {
               ) : !d ? (
                 <div aria-busy="true" className="space-y-2 p-3">
                   {[0, 1, 2, 3].map((i) => (
-                    <div key={i} className="h-16 animate-pulse rounded-xl bg-muted motion-reduce:animate-none" />
+                    <div key={i} className="h-14 animate-pulse rounded-xl bg-muted motion-reduce:animate-none" />
                   ))}
                 </div>
               ) : d.referrals.length === 0 ? (
-                <div className="px-5 py-12 text-center text-sm">
-                  <Users className="mx-auto size-6 text-muted-foreground" aria-hidden />
-                  <p className="mt-2 font-semibold">{query || filter !== "all" ? "No referrals match" : "No referrals yet"}</p>
-                  <p className="mt-1 text-muted-foreground">{query || filter !== "all" ? "Try another filter or search." : "Referrals appear when someone signs up with a customer's link or code."}</p>
+                <div className="px-5 py-14 text-center text-sm">
+                  <span className="mx-auto grid size-12 place-items-center rounded-2xl bg-primary/[0.08] text-primary dark:bg-primary/20 dark:text-[#c4b5ff]" aria-hidden>
+                    <Users className="size-5" />
+                  </span>
+                  <p className="mt-3 font-semibold">{query || filter !== "all" ? "No referrals match" : "No referrals yet"}</p>
+                  <p className="mx-auto mt-1 max-w-sm text-muted-foreground">{query || filter !== "all" ? "Try another filter or clear the search." : "Referrals appear here when someone signs up with a customer's link or code."}</p>
+                  {query || filter !== "all" ? (
+                    <button type="button" onClick={() => (setFilter("all"), setQ(""))} className={cn(quietBtn, "mt-4")}>
+                      Show all referrals
+                    </button>
+                  ) : null}
                 </div>
               ) : (
-                <ul className="max-h-[40rem] divide-y overflow-y-auto">
-                  {d.referrals.map((r) => (
-                    <li key={r.id}>
-                      <button type="button" onClick={() => go({ referral: r.id })} aria-current={openId === r.id ? "true" : undefined} className={cn("block w-full px-4 py-3 text-start transition-colors hover:bg-muted/60 focus-visible:bg-muted focus-visible:outline-none", openId === r.id && "bg-primary/[0.06] dark:bg-primary/15")}>
-                        <span className="flex items-center justify-between gap-2">
-                          <span className="min-w-0 truncate font-semibold">{r.referee.name || r.referee.email}</span>
-                          <Chip status={r.status} />
-                        </span>
-                        <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                          Referred by {r.referrer.name} · {r.code ?? "no code"} · {formatDateTime(r.attributedAt)}
-                        </span>
-                        {r.flags.length ? (
-                          <span className="mt-1.5 flex flex-wrap gap-1">
-                            {r.flags.map((f) => (
-                              <span key={f} className="inline-flex items-center gap-1 rounded-md bg-soon-soft px-1.5 py-0.5 text-[0.7rem] font-semibold text-soon">
-                                <Flag className="size-3" aria-hidden /> {FLAG_LABEL[f].label}
-                              </span>
-                            ))}
+                <>
+                  {/* Column headings (wide screens, list without an open referral). */}
+                  <div className={cn("hidden grid-cols-[minmax(0,1.4fr)_minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_7rem] gap-3 border-b bg-surface px-4 py-2 text-[0.72rem] font-semibold tracking-wide text-muted-foreground uppercase", !openId && "md:grid")}>
+                    <span>Friend</span>
+                    <span>Referred by</span>
+                    <span>Code</span>
+                    <span>Joined</span>
+                    <span className="text-end">Status</span>
+                  </div>
+                  <ul className="max-h-[42rem] divide-y overflow-y-auto">
+                    {d.referrals.map((r) => (
+                      <li key={r.id}>
+                        <button type="button" onClick={() => go({ referral: r.id })} aria-current={openId === r.id ? "true" : undefined} className={cn("grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 text-start transition-colors hover:bg-muted/60 focus-visible:bg-muted focus-visible:outline-none", !openId && "md:grid-cols-[minmax(0,1.4fr)_minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_7rem]", openId === r.id && "bg-primary/[0.06] dark:bg-primary/15")}>
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-muted text-xs font-bold" aria-hidden>
+                              {(r.referee.name || r.referee.email).charAt(0).toUpperCase()}
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block truncate text-sm font-semibold">{r.referee.name || r.referee.email}</span>
+                              <span className="block truncate text-xs text-muted-foreground">{r.referee.email}</span>
+                            </span>
                           </span>
-                        ) : null}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                          <span className={cn("justify-self-end", !openId && "md:order-last")}>
+                            <Chip status={r.status} />
+                          </span>
+                          <span className={cn("col-span-2 min-w-0 truncate ps-[2.625rem] text-xs text-muted-foreground", !openId && "md:col-span-1 md:ps-0 md:text-sm md:text-foreground")}>
+                            <span className={cn(!openId && "md:hidden")}>Referred by </span>
+                            {r.referrer.name}
+                          </span>
+                          <span className={cn("hidden truncate font-mono text-xs text-muted-foreground", !openId && "md:block")}>{r.code ?? "—"}</span>
+                          <span className={cn("hidden text-xs text-muted-foreground", !openId && "md:block")}>{formatDateTime(r.attributedAt)}</span>
+                          {r.flags.length ? (
+                            <span className={cn("col-span-2 flex flex-wrap gap-1 ps-[2.625rem]", !openId && "md:col-span-5 md:ps-[2.625rem]")}>
+                              {r.flags.map((f) => (
+                                <span key={f} className="inline-flex items-center gap-1 rounded-md bg-soon-soft px-1.5 py-0.5 text-[0.7rem] font-semibold text-soon">
+                                  <Flag className="size-3" aria-hidden /> {FLAG_LABEL[f].label}
+                                </span>
+                              ))}
+                            </span>
+                          ) : null}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
               )}
             </section>
-            <section aria-label="Referral detail" className={cn("min-w-0 rounded-2xl border bg-card", !openId && "hidden lg:block")}>
-              {openId ? (
+            {openId ? (
+              <section aria-label="Referral detail" className="min-w-0 rounded-2xl border bg-card lg:sticky lg:top-24">
                 <ReferralDetail key={openId} id={openId} canManage={Boolean(d?.can.manage)} onBack={() => go({ referral: null })} onChanged={list.reload} />
-              ) : (
-                <div className="grid h-full min-h-64 place-items-center p-8 text-center text-sm text-muted-foreground">Select a referral to see its signals and history.</div>
-              )}
-            </section>
+              </section>
+            ) : null}
           </div>
-        ) : tab === "rules" ? (
-          <Rules canManage={Boolean(d?.can.manage)} />
+        ) : tab === "rewards" ? (
+          <RewardsPanel canManage={Boolean(d?.can.manage)} />
         ) : tab === "program" ? (
           d ? <Program program={d.program} canManage={d.can.manage} onSaved={list.reload} /> : list.error ? <Failed error={list.error} retry={list.reload} /> : <div className="h-48 animate-pulse rounded-2xl bg-muted motion-reduce:animate-none" />
         ) : (
@@ -295,8 +327,11 @@ function ReferralDetail({ id, canManage, onBack, onChanged }: { id: string; canM
 
   return (
     <div className="p-4 sm:p-5">
-      <button type="button" onClick={onBack} className={cn(quietBtn, "mb-3 lg:hidden")}>
-        <ArrowLeft className="size-4" aria-hidden /> All referrals
+      <button type="button" onClick={onBack} className={cn(quietBtn, "mb-3 h-8 px-3 text-[0.8rem]")}>
+        <ArrowLeft className="size-4 lg:hidden" aria-hidden />
+        <X className="hidden size-4 lg:block" aria-hidden />
+        <span className="lg:hidden">All referrals</span>
+        <span className="hidden lg:inline">Close</span>
       </button>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
@@ -317,9 +352,9 @@ function ReferralDetail({ id, canManage, onBack, onChanged }: { id: string; canM
           <dd className="text-xs text-muted-foreground">{r.code ? (r.codeActive ? "Still active" : "Replaced by the customer") : ""}</dd>
         </div>
         <div className="rounded-xl border p-3 text-sm">
-          <dt className="text-xs font-semibold text-muted-foreground">Reward policy</dt>
-          <dd className="mt-0.5">{r.policy}</dd>
-          {r.reviewedAt ? <dd className="text-xs text-muted-foreground">Last reviewed by {r.reviewedBy ?? "staff"}, {formatDateTime(r.reviewedAt)}</dd> : null}
+          <dt className="text-xs font-semibold text-muted-foreground">Review</dt>
+          <dd className="mt-0.5 font-semibold">{r.reviewedAt ? `By ${r.reviewedBy ?? "staff"}` : "Not reviewed by staff yet"}</dd>
+          <dd className="text-xs text-muted-foreground">{r.reviewedAt ? formatDateTime(r.reviewedAt) : `Joined via ${r.via === "link" ? "referral link" : "typed code"}`}</dd>
         </div>
       </dl>
 
@@ -448,176 +483,6 @@ function Party({ title, p, extra }: { title: string; p: { ref: string; name: str
   );
 }
 
-const ruleSummary = (r: Rule) => {
-  const amount = r.rewardType === "fixed" ? `${usd(r.fixedCents! / 100)} per referral` : `${(r.percentBp! / 100).toFixed(2).replace(/\.00$/, "")}% of qualifying spend${r.capCents ? `, up to ${usd(r.capCents / 100)}` : ""}`;
-  return `${amount} · ${r.minOrders} order${r.minOrders === 1 ? "" : "s"} and ${usd(r.minSpendCents / 100)} spend within ${r.qualifyingDays} days · ${r.holdDays}-day hold${r.maxPerReferrer ? ` · max ${r.maxPerReferrer} per referrer` : ""}`;
-};
-
-function Rules({ canManage }: { canManage: boolean }) {
-  const res = useJson<{ rules: Rule[] }>("/api/admin/referrals/rules");
-  const [form, setForm] = React.useState({ rewardType: "fixed", amount: "", cap: "", minSpend: "0", minOrders: "1", qualifyingDays: "30", holdDays: "14", maxPerReferrer: "" });
-  const [status, setStatus] = React.useState("");
-  const [busy, setBusy] = React.useState(false);
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const num = (v: string) => (v.trim() === "" ? null : Number(v));
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setStatus("");
-    const amount = num(form.amount);
-    try {
-      const body = {
-        rewardType: form.rewardType,
-        fixedCents: form.rewardType === "fixed" && amount != null ? Math.round(amount * 100) : null,
-        percentBp: form.rewardType === "percent" && amount != null ? Math.round(amount * 100) : null,
-        capCents: form.rewardType === "percent" && num(form.cap) != null ? Math.round(num(form.cap)! * 100) : null,
-        minSpendCents: Math.round((num(form.minSpend) ?? 0) * 100),
-        minOrders: num(form.minOrders),
-        qualifyingDays: num(form.qualifyingDays),
-        holdDays: num(form.holdDays),
-        maxPerReferrer: num(form.maxPerReferrer),
-      };
-      const out = await api<{ rules: Rule[] }>("/api/admin/referrals/rules", { method: "POST", body: JSON.stringify(body) });
-      res.set(out);
-      setStatus("Draft saved. It doesn't apply to anyone.");
-      setForm((f) => ({ ...f, amount: "", cap: "" }));
-    } catch (err) {
-      setStatus(message(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const retire = async (id: string) => {
-    try {
-      res.set(await api<{ rules: Rule[] }>(`/api/admin/referrals/rules/${id}`, { method: "POST", body: JSON.stringify({ action: "retire" }) }));
-      setStatus("Draft retired.");
-    } catch (err) {
-      setStatus(message(err));
-    }
-  };
-  const label = "mb-1 block text-xs font-semibold text-muted-foreground";
-
-  return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">
-      <section aria-labelledby="rules-h" className="min-w-0 rounded-2xl border bg-card">
-        <div className="border-b px-4 py-3.5">
-          <h2 id="rules-h" className="font-bold">
-            Draft reward rules
-          </h2>
-          <p className="text-sm text-muted-foreground">Drafts record proposed terms for approval. None is active, and activation is locked.</p>
-        </div>
-        {res.error ? (
-          <Failed error={res.error} retry={res.reload} />
-        ) : !res.data ? (
-          <div className="m-4 h-24 animate-pulse rounded-xl bg-muted motion-reduce:animate-none" />
-        ) : res.data.rules.length === 0 ? (
-          <p className="px-4 py-10 text-center text-sm text-muted-foreground">No drafts yet.</p>
-        ) : (
-          <ul className="divide-y">
-            {res.data.rules.map((r) => (
-              <li key={r.id} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
-                <div className="min-w-0 flex-1">
-                  <p className="font-semibold">
-                    Version {r.version} <span className="ms-1 rounded-md bg-muted px-1.5 py-0.5 text-[0.7rem] font-semibold text-muted-foreground uppercase">{r.status}</span>
-                  </p>
-                  <p className="mt-0.5 text-sm text-muted-foreground">{ruleSummary(r)}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {r.createdBy ?? "Staff"} · {formatDateTime(r.createdAt)}
-                  </p>
-                </div>
-                <div className="flex gap-2">
-                  <button type="button" disabled title="Activation needs separate approval and accounting controls" className={quietBtn}>
-                    <Lock className="size-4" aria-hidden /> Activate
-                  </button>
-                  {canManage && r.status === "draft" ? (
-                    <button type="button" onClick={() => retire(r.id)} className={quietBtn}>
-                      Retire
-                    </button>
-                  ) : null}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section aria-labelledby="new-rule-h" className="min-w-0 rounded-2xl border bg-card p-4">
-        <h2 id="new-rule-h" className="font-bold">
-          New draft
-        </h2>
-        {!canManage ? (
-          <p className="mt-1 text-sm text-muted-foreground">Drafting rules needs Referrals: Manage.</p>
-        ) : (
-          <form onSubmit={save} className="mt-3 space-y-3" noValidate>
-            <div>
-              <label htmlFor="rt" className={label}>
-                Reward type
-              </label>
-              <SelectInput id="rt" value={form.rewardType} onChange={set("rewardType")}>
-                <option value="fixed">Fixed amount</option>
-                <option value="percent">Percent of spend</option>
-              </SelectInput>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label htmlFor="ra" className={label}>
-                  {form.rewardType === "fixed" ? "Amount (USD)" : "Percent"}
-                </label>
-                <input id="ra" inputMode="decimal" value={form.amount} onChange={set("amount")} className={cn(field, "h-10")} required />
-              </div>
-              {form.rewardType === "percent" ? (
-                <div>
-                  <label htmlFor="rc" className={label}>
-                    Cap (USD, optional)
-                  </label>
-                  <input id="rc" inputMode="decimal" value={form.cap} onChange={set("cap")} className={cn(field, "h-10")} />
-                </div>
-              ) : null}
-              <div>
-                <label htmlFor="rs" className={label}>
-                  Min. spend (USD)
-                </label>
-                <input id="rs" inputMode="decimal" value={form.minSpend} onChange={set("minSpend")} className={cn(field, "h-10")} />
-              </div>
-              <div>
-                <label htmlFor="ro" className={label}>
-                  Min. orders
-                </label>
-                <input id="ro" inputMode="numeric" value={form.minOrders} onChange={set("minOrders")} className={cn(field, "h-10")} />
-              </div>
-              <div>
-                <label htmlFor="rq" className={label}>
-                  Within (days)
-                </label>
-                <input id="rq" inputMode="numeric" value={form.qualifyingDays} onChange={set("qualifyingDays")} className={cn(field, "h-10")} />
-              </div>
-              <div>
-                <label htmlFor="rh" className={label}>
-                  Hold (days)
-                </label>
-                <input id="rh" inputMode="numeric" value={form.holdDays} onChange={set("holdDays")} className={cn(field, "h-10")} />
-              </div>
-              <div>
-                <label htmlFor="rm" className={label}>
-                  Max per referrer
-                </label>
-                <input id="rm" inputMode="numeric" value={form.maxPerReferrer} onChange={set("maxPerReferrer")} className={cn(field, "h-10")} placeholder="No limit" />
-              </div>
-            </div>
-            <button type="submit" disabled={busy} className={cn(primaryBtn, "w-full")}>
-              {busy ? "Saving…" : "Save draft"}
-            </button>
-            <p className="text-xs text-muted-foreground">Drafts are recorded in the audit log. They never credit wallets, change the ledger or appear to customers.</p>
-          </form>
-        )}
-        <p role="status" aria-live="polite" className="mt-2 text-sm">
-          {status}
-        </p>
-      </section>
-    </div>
-  );
-}
-
 function Program({ program, canManage, onSaved }: { program: ProgramSettings & { version: number }; canManage: boolean; onSaved: () => void }) {
   const { guard, dialog } = useReauth();
   const [value, setValue] = React.useState<ProgramSettings>({ attributionEnabled: program.attributionEnabled, sharingEnabled: program.sharingEnabled, autoQualify: program.autoQualify });
@@ -696,6 +561,15 @@ const AUDIT_LABEL: Record<string, string> = {
   "referral.policy_drafted": "Reward rule drafted",
   "referral.policy_retired": "Reward rule retired",
   "referral.program_saved": "Program settings changed",
+  "referral.qualified": "Referral qualified",
+  "referral.reward_granted": "Reward unlocked",
+  "referral.reward_restored": "Reward unlocked again",
+  "referral.reward_revoked": "Reward removed",
+  "referral.reward_approved": "Reward approved",
+  "referral.reward_rule_drafted": "Reward rule drafted",
+  "referral.reward_rule_edited": "Reward rule edited",
+  "referral.reward_rule_activated": "Reward rule switched on",
+  "referral.reward_rule_disabled": "Reward rule turned off",
 };
 
 function AuditHistory() {

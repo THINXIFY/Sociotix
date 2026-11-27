@@ -51,16 +51,20 @@ describe("migrations", () => {
   it("applies cleanly and is idempotent", async () => {
     await runMigrations(url);
     const first = await inspect();
-    expect(first.tables).toBe(82);
+    expect(first.tables).toBe(85);
     expect(first.triggers).toBeGreaterThanOrEqual(25);
     expect(first.views).toBe(1);
-    expect(first.applied).toBe(26);
+    expect(first.applied).toBe(27);
     await runMigrations(url);
     expect(await inspect()).toEqual(first);
   });
 
   it("rolls back in reverse order and re-applies", async () => {
-    const latest = await inspect();
+    const full = await inspect();
+    let latest = full;
+    await runFile("drizzle/rollback/0026_referral_rewards.down.sql");
+    expect(await inspect()).toEqual({ ...latest, tables: 82, triggers: latest.triggers - 1, applied: 26 }); // referral_reward_rules, customer_rewards, customer_reward_events and the redemption lock
+    latest = { ...latest, triggers: latest.triggers - 1 };
     await runFile("drizzle/rollback/0025_referrals_ref01.down.sql");
     expect(await inspect()).toEqual({ ...latest, tables: 81, applied: 25 }); // referral_link_visits
     await runFile("drizzle/rollback/0024_campaign_planner.down.sql");
@@ -154,6 +158,6 @@ describe("migrations", () => {
     expect(empty.tables).toBe(0);
     expect(empty.applied).toBe(0);
     await runMigrations(url);
-    expect(await inspect()).toEqual(latest);
+    expect(await inspect()).toEqual(full);
   });
 });

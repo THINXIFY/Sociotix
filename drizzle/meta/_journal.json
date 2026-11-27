@@ -183,6 +183,13 @@
       "when": 1795757547336,
       "tag": "0025_referrals_ref01",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795766050235,
+      "tag": "0026_referral_rewards",
+      "breakpoints": true
     }
   ]
 }

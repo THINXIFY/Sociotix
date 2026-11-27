@@ -197,7 +197,7 @@ describe("qualification", () => {
     expect(s.counts).toMatchObject({ joined: 1, qualified: 1, pending: 0 });
     expect(s.history[0]).toMatchObject({ stage: "qualified" });
     const notes = await notesFor(referrer.user.id);
-    expect(notes.map((n) => n.title).sort()).toEqual(["A referral qualified", "Someone joined with your referral"]);
+    expect(notes.map((n) => n.title).sort()).toEqual(["A referral qualified", "Someone joined with your referral", "You unlocked the First referral badge"]); // REF-02 milestone
   });
 
   it("sends flagged referrals, or all when auto-qualify is off, to review instead", async () => {

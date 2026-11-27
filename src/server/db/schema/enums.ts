@@ -93,3 +93,8 @@ export const BLOG_AUTHOR_KIND = ["organization", "person"] as const;
 /** SVG is never accepted: it can carry scripts. */
 export const BLOG_MEDIA_MIME = ["image/jpeg", "image/png", "image/webp"] as const;
 export const BLOG_MEDIA_SOURCE = ["upload", "url"] as const;
+
+/* REF-02 referral rewards. Only "badge" rules can be active (database check); the others can be drafted only. */
+export const BENEFIT_TYPE = ["badge", "premium_access", "discount", "credit"] as const;
+export const REWARD_RULE_STATUS = ["draft", "active", "disabled", "retired"] as const;
+export const CUSTOMER_REWARD_STATUS = ["pending_review", "earned", "redeemed", "expired", "revoked"] as const;

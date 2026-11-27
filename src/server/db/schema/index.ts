@@ -7,6 +7,7 @@ export * from "./ai";
 export * from "./catalog";
 export * from "./commerce";
 export * from "./engagement";
+export * from "./rewards";
 export * from "./identity";
 export * from "./ledger";
 export * from "./social";
