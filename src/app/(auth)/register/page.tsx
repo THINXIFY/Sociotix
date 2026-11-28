@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { RegisterForm } from "@/components/auth/customer-forms";
 import { AuthHeading, FormSkeleton } from "@/components/auth/frame";
@@ -9,6 +10,8 @@ import { normalizeCode } from "@/server/referrals/referrals";
 export const metadata: Metadata = { title: "Create account · Sociotix" };
 
 async function Content({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  // Request-time only: the referral cookie check reads the clock (Date.now), which Next.js refuses during a prerender.
+  await connection();
   const sp = await searchParams;
   // REF-01: a /r/CODE link remembers the first referrer for 30 days (signed cookie); older links carry ?ref=CODE.
   // The code is only checked on the server at sign-up.

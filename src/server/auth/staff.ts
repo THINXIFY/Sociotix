@@ -166,8 +166,16 @@ export const hasConfirmedFactor = async (db: Db, userId: string) => Boolean(awai
 export async function beginMfaEnrollment(db: Db, session: ValidSession) {
   if (session.kind !== "staff") throw errors.forbidden();
   if (await confirmedFactor(db, session.userId)) throw errors.conflict("An authenticator is already set up.");
-  let [pending] = await db.select().from(mfaFactors).where(and(eq(mfaFactors.userId, session.userId), isNull(mfaFactors.confirmedAt))).limit(1);
-  if (!pending) [pending] = await db.insert(mfaFactors).values({ userId: session.userId, type: "totp", secretCiphertext: encrypt(newTotpSecret()) }).returning();
+  const findPending = async () =>
+    (await db.select().from(mfaFactors).where(and(eq(mfaFactors.userId, session.userId), eq(mfaFactors.type, "totp"), isNull(mfaFactors.confirmedAt))).limit(1))[0];
+  let pending = await findPending();
+  if (!pending) {
+    // The setup page can be requested twice at once (reload, prefetch). One TOTP factor per user is a unique index,
+    // so the second insert does nothing and both requests use the same pending secret instead of one failing.
+    [pending] = await db.insert(mfaFactors).values({ userId: session.userId, type: "totp", secretCiphertext: encrypt(newTotpSecret()) }).onConflictDoNothing().returning();
+    pending ??= await findPending();
+    if (!pending) throw errors.conflict("An authenticator is already set up.");
+  }
   const secret = decrypt(pending.secretCiphertext);
   const uri = totpUri(secret, session.user.email);
   return { secret, uri, qr: await totpQrDataUrl(uri) };

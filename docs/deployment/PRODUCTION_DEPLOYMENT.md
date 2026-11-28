@@ -243,7 +243,8 @@ On the VPS:
 
 ```bash
 sudo install -m 600 -o sociotix -g sociotix /tmp/service-prices.json /srv/sociotix/import/service-prices.json && rm /tmp/service-prices.json
-sha256sum /srv/sociotix/import/service-prices.json
+# The importer verifies the price checksum inside the file; it prints the same sha256 as db:export-prices did.
+# (That is a checksum of the prices, not of the file, so `sha256sum` of the file shows a different value.)
 sudo sociotix-run npm run -s db:import-prices -- --file /srv/sociotix/import/service-prices.json --deployed --dry-run
 sudo sociotix-run npm run -s db:import-prices -- --file /srv/sociotix/import/service-prices.json --deployed
 ```

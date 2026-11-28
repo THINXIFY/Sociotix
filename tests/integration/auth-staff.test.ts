@@ -208,3 +208,18 @@ describe("re-authentication for sensitive changes", () => {
     expect(await validateSession(db, target.token, "staff")).toBeNull();
   });
 });
+
+describe("MFA enrollment requested twice at once (DEP-02 production incident)", () => {
+  it("both requests get the same pending secret instead of one failing on the one-TOTP-per-user index", async () => {
+    const s = await makeStaff(db, "support", { mfa: false, status: "invited" });
+    const session = (await validateSession(db, s.token, "staff"))!;
+    // One connection queues the queries in call order: every request reads "no factor yet" before any insert runs,
+    // which is the interleaving production hit (a larger pool makes it timing-dependent).
+    const one = testDb(1);
+    const results = await Promise.all(Array.from({ length: 6 }, () => beginMfaEnrollment(one, session))).finally(() => one.$client.end());
+    expect(new Set(results.map((r) => r.secret)).size).toBe(1);
+    const factors = await db.select().from(mfaFactors).where(eq(mfaFactors.userId, s.user.id));
+    expect(factors).toHaveLength(1);
+    expect(factors[0].confirmedAt).toBeNull();
+  });
+});
