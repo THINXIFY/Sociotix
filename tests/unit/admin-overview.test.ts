@@ -37,8 +37,11 @@ describe("resolveRange", () => {
 describe("dashboard copy", () => {
   it("labels money honestly and never calls deposits revenue", () => {
     const ui = readFileSync("src/components/admin/live-overview.tsx", "utf8");
-    expect(ui).toContain("Your Business, At a Glance.");
+    expect(ui).toMatch(/>Overview<\/h1>|>\s*Overview\s*<\/h1>/);
     expect(ui).toMatch(/not revenue/);
+    // Wallet deposits are never labelled revenue, and the attention strip only lists items that need action.
+    expect(ui).not.toMatch(/label="Revenue"[^>]*fundingCents/);
+    expect(ui).toMatch(/const due = items\.filter\(\(i\) => i\.count > 0\)/);
     expect(ui).toMatch(/Not configured/);
     expect(ui).toMatch(/not provider invoices/);
     expect(ui).not.toMatch(/setInterval/); // no polling

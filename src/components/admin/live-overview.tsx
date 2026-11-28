@@ -3,16 +3,19 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, Bot, CalendarRange, CircleCheck, CircleDashed, Flag, Inbox, type LucideIcon, Package, PauseCircle, RefreshCw, ShieldAlert, Sparkles, Store, Users, Wallet, Workflow } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarRange, CircleCheck, CircleDashed, Flag, Inbox, type LucideIcon, Package, RefreshCw, ShieldAlert, Users, Wallet } from "lucide-react";
 import { type Compared, type OverviewResponse, RANGE_PRESETS, type RangePreset, type SeriesPoint } from "@/lib/admin-overview";
 import { api, ApiError } from "@/lib/live-account";
 import { ORDER_STATUS_META, type OrderStatus } from "@/lib/orders";
 import { cn } from "@/lib/utils";
 
 /*
- * Live Admin Overview (Phase 5H-A). Everything comes from GET /api/admin/overview,
- * which only returns the sections this viewer's role may see. Nothing is
- * polled; Refresh fetches again. All periods are UTC days.
+ * Live Admin Overview (Phase 5H-A, redesigned in DEP-02). Everything comes from GET /api/admin/overview, which only
+ * returns the sections this viewer's role may see. Nothing is polled; Refresh fetches again. All periods are UTC days.
+ *
+ * Layout, top to bottom: what needs action now → four key numbers → one tabbed trend chart beside the launch status
+ * checklist → order insights (once orders exist) → recent activity beside money and AI. Each card carries one short
+ * line of context at most; details live on the linked pages.
  */
 
 export const money = (cents: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: Math.abs(cents) >= 1_000_000 ? 0 : 2 }).format(cents / 100);
@@ -29,8 +32,11 @@ const when = (iso: string) => {
 };
 export const bucketLabel = (iso: string, unit: "hour" | "day", tz = "UTC") =>
   unit === "hour" ? new Date(iso).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: tz }) : new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: tz });
+const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 const card = "min-w-0 rounded-2xl border bg-card";
-const btn = "inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition-colors duration-200 focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50";
+const focus = "focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none";
+const btn = cn("inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition-colors duration-200 disabled:pointer-events-none disabled:opacity-50", focus);
+const linkText = "font-semibold text-primary hover:underline dark:text-[#b9a6ff]";
 
 export function LiveAdminOverview() {
   const params = useSearchParams();
@@ -75,16 +81,24 @@ export function LiveAdminOverview() {
   const today = new Date().toLocaleDateString("en-CA", { timeZone: d?.range.timezone ?? "UTC" });
 
   return (
-    <div className="mx-auto max-w-[96rem] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
-      <header className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
+    <div className="mx-auto max-w-[88rem] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0">
-          <p className="text-[0.8rem] font-medium text-muted-foreground">Overview</p>
-          <h1 className="font-heading mt-1.5 font-heading text-[1.6rem] leading-tight font-extrabold tracking-tight text-balance sm:text-[1.9rem]">Your Business, At a Glance.</h1>
-          <p className="mt-1 max-w-2xl text-[0.95rem] text-muted-foreground">Track performance, monitor operations, and stay in control of Sociotix.</p>
+          <h1 className="font-heading text-[1.6rem] leading-tight font-extrabold tracking-tight sm:text-[1.85rem]">Overview</h1>
+          <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground" aria-live="polite">
+            <CalendarRange className="size-4 shrink-0" aria-hidden />
+            {d ? (
+              <span className="truncate">
+                {d.range.label} · Updated {time(d.generatedAt)}
+              </span>
+            ) : (
+              "Loading…"
+            )}
+          </p>
         </div>
-        <div className="flex min-w-0 flex-col gap-2 xl:items-end">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex max-w-full gap-0.5 overflow-x-auto rounded-full border bg-card p-1" role="radiogroup" aria-label="Date range">
+        <div className="flex min-w-0 flex-col gap-2 lg:items-end">
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 gap-0.5 overflow-x-auto rounded-full border bg-card p-1" role="radiogroup" aria-label="Date range">
               {RANGE_PRESETS.map(([id, label]) => (
                 <button
                   key={id}
@@ -92,14 +106,14 @@ export function LiveAdminOverview() {
                   role="radio"
                   aria-checked={preset === id}
                   onClick={() => (id === "custom" ? go({ range: "custom", from: draft.from || d?.range.from || null, to: draft.to || d?.range.to || null }) : go({ range: id, from: null, to: null }))}
-                  className={cn("inline-flex h-8 shrink-0 items-center rounded-full px-2.5 text-[0.8rem] sm:px-3 font-semibold whitespace-nowrap transition-colors focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none", preset === id ? "bg-graphite text-white dark:bg-white dark:text-graphite" : "text-muted-foreground hover:bg-muted hover:text-foreground")}
+                  className={cn("inline-flex h-8 shrink-0 items-center rounded-full px-2.5 text-[0.8rem] font-semibold whitespace-nowrap transition-colors sm:px-3", focus, preset === id ? "bg-graphite text-white dark:bg-white dark:text-graphite" : "text-muted-foreground hover:bg-muted hover:text-foreground")}
                 >
                   {label}
                 </button>
               ))}
             </div>
-            <button type="button" onClick={() => setN((x) => x + 1)} disabled={loading || !url} className={cn(btn, "border bg-card hover:bg-muted")} aria-label="Refresh overview">
-              <RefreshCw className={cn("size-4", loading && "animate-spin motion-reduce:animate-none")} aria-hidden /> Refresh
+            <button type="button" onClick={() => setN((x) => x + 1)} disabled={loading || !url} className={cn(btn, "size-10 shrink-0 border bg-card px-0 hover:bg-muted")} aria-label="Refresh overview" title="Refresh">
+              <RefreshCw className={cn("size-4", loading && "animate-spin motion-reduce:animate-none")} aria-hidden />
             </button>
           </div>
           {preset === "custom" ? (
@@ -123,16 +137,6 @@ export function LiveAdminOverview() {
               </button>
             </form>
           ) : null}
-          <p className="flex items-center gap-1.5 text-xs text-muted-foreground" aria-live="polite">
-            <CalendarRange className="size-3.5" aria-hidden />
-            {d ? (
-              <>
-                {d.range.label} · Updated {time(d.generatedAt)}
-              </>
-            ) : (
-              "Loading…"
-            )}
-          </p>
         </div>
       </header>
 
@@ -157,8 +161,9 @@ function Skeleton() {
   return (
     <div className="mt-6 space-y-5" aria-busy="true">
       <span className="sr-only">Loading the overview…</span>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-6">
-        {[0, 1, 2, 3, 4, 5].map((i) => (
+      <div className={cn("h-14", b)} />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
           <div key={i} className={cn("h-28", b)} />
         ))}
       </div>
@@ -172,144 +177,84 @@ function Skeleton() {
 
 function Dashboard({ d, stale }: { d: OverviewResponse; stale: boolean }) {
   const periodWord = d.range.preset === "today" ? "today" : "in this period";
+  const noOrdersYet = d.orders ? d.orders.total === 0 : false;
   return (
-    <div className={cn("mt-6 space-y-8 transition-opacity", stale && "opacity-60")} aria-busy={stale}>
-      {/* A. Executive KPIs */}
-      <section aria-label="Key figures" className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3 2xl:grid-cols-6">
-        {d.customers ? <Kpi icon={Users} label="Customers" value={num(d.customers.total)} sub={`${num(d.customers.new.value)} new ${periodWord}`} delta={d.customers.new} href="/admin/customers" /> : null}
-        {d.orders ? <Kpi icon={Package} label="Orders placed" value={num(d.orders.placed.value)} sub={`${num(d.orders.total)} all time`} delta={d.orders.placed} href="/admin/orders" /> : null}
-        {d.finance ? <Kpi icon={CircleCheck} label="Recognised revenue" value={money(d.finance.revenueCents.value)} sub={d.finance.revenuePolicy === "deferred" ? "Recognition is deferred by policy" : `${num(d.finance.recognizedOrders)} completed order${d.finance.recognizedOrders === 1 ? "" : "s"} recognised`} delta={d.finance.revenueCents} href="/admin/payments" tone="lime" /> : null}
-        {d.finance ? <Kpi icon={Wallet} label="Wallet funding" value={money(d.finance.fundingCents.value)} sub={`${num(d.finance.fundingCount)} credited deposit${d.finance.fundingCount === 1 ? "" : "s"} · not revenue`} delta={d.finance.fundingCents} href="/admin/payments" /> : null}
-        {d.services ? <Kpi icon={Store} label="Orderable services" value={num(d.services.purchasable)} sub={`of ${num(d.services.total)} in the catalog`} href="/admin/services" /> : null}
-        {d.support ? <Kpi icon={Inbox} label="Open tickets" value={num(d.support.needsReply + d.support.inProgress + d.support.waiting)} sub={`${num(d.support.needsReply)} need a reply`} href="/admin/support" alert={d.support.needsReply > 0} /> : null}
-      </section>
+    <div className={cn("mt-6 space-y-6 transition-opacity", stale && "opacity-60")} aria-busy={stale}>
+      <Attention d={d} />
 
-      {/* B. Business performance */}
-      {d.orders || d.customers || d.finance ? (
-        <Section title="Business performance" description={`${d.range.label}. Buckets are ${d.range.unit === "hour" ? "hours" : "days"} in UTC.`}>
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            {d.orders ? (
-              <Panel title="Orders placed" className="lg:col-span-2" aside={<span className="tabular-nums">{num(d.orders.placed.value)} total</span>}>
-                <Bars tz={d.range.timezone} series={d.orders.series} unit={d.range.unit} label="Orders placed" format={num} />
-              </Panel>
-            ) : null}
-            {d.orders ? (
-              <Panel title="Order status" aside={`Orders placed ${periodWord}`}>
-                <HBars empty="No orders were placed in this period." items={d.orders.byStatus.map((s) => ({ key: s.status, label: ORDER_STATUS_META[s.status as OrderStatus]?.label ?? s.status, value: s.count, href: `/admin/orders?status=${s.status}` }))} format={num} />
-              </Panel>
-            ) : null}
-            {d.customers ? (
-              <Panel title="New registrations" className={d.finance ? "" : "lg:col-span-2"} aside={<span className="tabular-nums">{num(d.customers.new.value)} · {num(d.customers.verifiedNew)} confirmed email</span>}>
-                <Bars tz={d.range.timezone} series={d.customers.series} unit={d.range.unit} label="New registrations" format={num} />
-              </Panel>
-            ) : null}
-            {d.finance ? (
-              <Panel title="Wallet funding" aside={<span className="tabular-nums">{money(d.finance.fundingCents.value)}</span>}>
-                <Bars tz={d.range.timezone} series={d.finance.fundingSeries} unit={d.range.unit} label="Wallet funding" format={(c) => money(c)} axis={(c) => `$${compact(c / 100)}`} />
-              </Panel>
-            ) : null}
-            {d.finance ? (
-              <Panel title="Money, kept separate" aside="Ledger figures">
-                <dl className="divide-y text-sm">
-                  <Money label="Recognised revenue" hint={`Net of refunds, ${periodWord}`} value={money(d.finance.revenueCents.value)} />
-                  <Money label="Revenue to date" hint="Completed orders, net of refunds" value={money(d.finance.revenueLifetimeCents)} />
-                  {d.orders ? <Money label="Order value placed" hint={`Gross, ${periodWord}. Not revenue`} value={money(d.orders.valueCents.value)} /> : null}
-                  <Money label="Committed to open orders" hint="Paid, not yet delivered (deferred)" value={money(d.finance.committedToOrdersCents)} />
-                  <Money label="Wallet balances" hint={`Owed to ${num(d.finance.fundedCustomers)} customer${d.finance.fundedCustomers === 1 ? "" : "s"}`} value={money(d.finance.walletLiabilitiesCents)} />
-                </dl>
-              </Panel>
-            ) : null}
-          </div>
-        </Section>
+      {/* Key numbers: one value and one short line each. */}
+      {d.customers || d.orders || d.finance ? (
+        <section aria-label="Key figures" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {d.customers ? <Kpi icon={Users} label="Customers" value={num(d.customers.total)} hint={`${num(d.customers.new.value)} new ${periodWord}`} delta={d.customers.new} href="/admin/customers" /> : null}
+          {d.orders ? <Kpi icon={Package} label="Orders" value={num(d.orders.placed.value)} hint={`${num(d.orders.total)} all time`} delta={d.orders.placed} href="/admin/orders" /> : null}
+          {d.finance ? (
+            <Kpi
+              icon={CircleCheck}
+              label="Revenue"
+              value={money(d.finance.revenueCents.value)}
+              hint={d.finance.revenuePolicy === "deferred" ? "Recognition deferred by policy" : `${plural(d.finance.recognizedOrders, "completed order")}`}
+              delta={d.finance.revenueCents}
+              href="/admin/payments"
+              accent
+            />
+          ) : null}
+          {d.finance ? <Kpi icon={Wallet} label="Wallet deposits" value={money(d.finance.fundingCents.value)} hint={`${plural(d.finance.fundingCount, "deposit")} · not revenue`} delta={d.finance.fundingCents} href="/admin/payments" /> : null}
+        </section>
       ) : null}
 
-      {/* C. Operational health */}
-      <Operations d={d} />
-
-      {/* D. Customer & service insights */}
-      {d.orders || d.services ? (
-        <Section title="Customer & service insights" description="From real orders and the catalog's eligibility records.">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            {d.orders ? (
-              <Panel title="Most ordered services" aside={`Orders placed ${periodWord}`}>
-                {d.orders.topServices.length ? (
-                  <ol className="space-y-2.5">
-                    {d.orders.topServices.map((s, i) => (
-                      <li key={s.id} className="flex items-start gap-3">
-                        <span className="grid size-6 shrink-0 place-items-center rounded-lg bg-muted text-xs font-bold tabular-nums">{i + 1}</span>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-semibold" title={s.name}>
-                            {s.name}
-                          </p>
-                          <p className="text-xs text-muted-foreground">
-                            {s.platform || "—"} · {num(s.orders)} order{s.orders === 1 ? "" : "s"} · {money(s.valueCents)}
-                          </p>
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
-                ) : (
-                  <Empty text="No orders were placed in this period." />
-                )}
-              </Panel>
-            ) : null}
-            {d.orders ? (
-              <Panel title="Orders by platform" aside={`Orders placed ${periodWord}`}>
-                <HBars empty="No orders were placed in this period." items={d.orders.platforms.map((p) => ({ key: p.name, label: p.name, value: p.orders }))} format={num} />
-              </Panel>
-            ) : null}
-            {d.services ? (
-              <Panel title="Service readiness" aside={<Link href="/admin/services" className="font-semibold text-primary hover:underline dark:text-[#b9a6ff]">Open catalog</Link>}>
-                <Funnel
-                  steps={[
-                    { label: "In the catalog", value: d.services.total },
-                    { label: "Visible to customers", value: d.services.visible },
-                    { label: "Priced", value: d.services.priced },
-                    { label: "Every eligibility check passed", value: d.services.purchasable },
-                  ]}
-                />
-                <p className="mt-4 flex items-center gap-2 text-sm">
-                  <StatusDot ok={d.services.checkoutEnabled} />
-                  Checkout {d.services.checkoutEnabled ? "is on" : "is off"}
-                  {!d.services.checkoutEnabled ? <span className="text-muted-foreground">: customers can browse but not order.</span> : null}
-                </p>
-              </Panel>
-            ) : null}
-          </div>
-        </Section>
+      {/* Trend chart beside the launch checklist. */}
+      {d.orders || d.customers || d.finance || d.services ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {d.orders || d.customers || d.finance ? <Trends d={d} className={d.services ? "lg:col-span-2" : "lg:col-span-3"} /> : null}
+          <LaunchStatus d={d} />
+        </div>
       ) : null}
 
-      {/* E + F */}
-      {d.ai || d.activity ? (
-        <div className="grid grid-cols-1 gap-8 xl:grid-cols-2">
-          {d.ai ? <AiPanel ai={d.ai} periodWord={periodWord} /> : null}
-          {d.activity ? (
-            <Section title="Recent activity" description="The latest recorded actions you're allowed to see.">
-              <div className={cn(card, "p-2")}>
-                {d.activity.length ? (
-                  <ul className="divide-y">
-                    {d.activity.map((a) => (
-                      <li key={a.id}>
-                        <Link href={a.href} className="flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none">
-                          <span className="size-2 shrink-0 rounded-full bg-primary/70" aria-hidden />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-medium">{a.label}</span>
-                            <span className="block text-xs text-muted-foreground">
-                              {a.area} · {a.actor}
-                            </span>
-                          </span>
-                          <time dateTime={a.at} className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                            {when(a.at)}
-                          </time>
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <Empty text="Nothing has been recorded yet." />
-                )}
-              </div>
-            </Section>
+      {/* Order insights: one quiet line until the first order exists. */}
+      {d.orders ? (
+        noOrdersYet ? (
+          <div className={cn(card, "flex items-center gap-3 px-4 py-3.5 text-sm text-muted-foreground")}>
+            <CircleDashed className="size-4 shrink-0" aria-hidden />
+            Order insights (status, top services, platforms) appear here once the first order is placed.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            <Panel title="Order status" aside={periodWord === "today" ? "Today" : "This period"}>
+              <HBars empty="No orders in this period." items={d.orders.byStatus.map((s) => ({ key: s.status, label: ORDER_STATUS_META[s.status as OrderStatus]?.label ?? s.status, value: s.count, href: `/admin/orders?status=${s.status}` }))} format={num} />
+            </Panel>
+            <Panel title="Top services" aside={periodWord === "today" ? "Today" : "This period"}>
+              {d.orders.topServices.length ? (
+                <ol className="space-y-2.5">
+                  {d.orders.topServices.slice(0, 5).map((s, i) => (
+                    <li key={s.id} className="flex items-center gap-3">
+                      <span className="grid size-6 shrink-0 place-items-center rounded-lg bg-muted text-xs font-bold tabular-nums">{i + 1}</span>
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium" title={s.name}>
+                        {s.name}
+                      </span>
+                      <span className="shrink-0 text-sm font-semibold tabular-nums">{num(s.orders)}</span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <Quiet text="No orders in this period." />
+              )}
+            </Panel>
+            <Panel title="By platform" aside={periodWord === "today" ? "Today" : "This period"}>
+              <HBars empty="No orders in this period." items={d.orders.platforms.map((p) => ({ key: p.name, label: p.name, value: p.orders }))} format={num} />
+            </Panel>
+          </div>
+        )
+      ) : null}
+
+      {/* Activity beside money and AI. */}
+      {d.activity || d.finance || d.ai ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:items-start">
+          {d.activity ? <Activity items={d.activity} className={d.finance || d.ai ? "lg:col-span-2" : "lg:col-span-3"} /> : null}
+          {d.finance || d.ai ? (
+            <div className="flex min-w-0 flex-col gap-4">
+              {d.finance ? <MoneyCard f={d.finance} orderValueCents={d.orders?.valueCents.value ?? null} /> : null}
+              {d.ai ? <AiCard ai={d.ai} periodWord={periodWord} /> : null}
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -317,20 +262,286 @@ function Dashboard({ d, stale }: { d: OverviewResponse; stale: boolean }) {
   );
 }
 
-export function Section({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
-  const id = `sec-${title.toLowerCase().replace(/[^a-z]+/g, "-")}`;
-  return (
-    <section aria-labelledby={id} className="min-w-0">
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 id={id} className="font-heading text-lg font-bold tracking-tight">
-          {title}
-        </h2>
-        {description ? <p className="text-xs text-muted-foreground">{description}</p> : null}
+/** Only what needs a person now. Zero everywhere collapses to one "All clear" line. */
+function Attention({ d }: { d: OverviewResponse }) {
+  const items: { icon: LucideIcon; label: string; count: number; href: string }[] = [];
+  if (d.orders) items.push({ icon: Package, label: "orders to review", count: d.orders.queues.review, href: "/admin/orders?status=pending_review" });
+  if (d.finance) items.push({ icon: Wallet, label: "deposits to verify", count: d.finance.depositsAwaitingReview, href: "/admin/payments?status=under_review" });
+  if (d.support) items.push({ icon: Inbox, label: "tickets need a reply", count: d.support.needsReply, href: "/admin/support" });
+  if (d.providers) items.push({ icon: ShieldAlert, label: "uncertain supplier outcomes", count: d.providers.unknownOutcomes, href: "/admin/providers" });
+  if (d.referrals) items.push({ icon: Flag, label: "flagged referrals", count: d.referrals.flaggedOpen, href: "/admin/referrals" });
+  if (!items.length) return null;
+  const due = items.filter((i) => i.count > 0);
+  if (!due.length) {
+    return (
+      <div className={cn(card, "flex items-center gap-3 px-4 py-3")} role="status">
+        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-ok-soft text-ok" aria-hidden>
+          <CircleCheck className="size-4" />
+        </span>
+        <p className="text-sm">
+          <span className="font-semibold">All clear.</span> <span className="text-muted-foreground">Nothing needs your attention right now.</span>
+        </p>
       </div>
-      {children}
+    );
+  }
+  return (
+    <section aria-labelledby="needs-attention" className={cn(card, "border-soon/40 bg-soon-soft/40 p-3 sm:p-4")}>
+      <h2 id="needs-attention" className="px-1 text-sm font-bold">
+        Needs your attention
+      </h2>
+      <ul className="mt-2.5 flex flex-wrap gap-2">
+        {due.map((i) => (
+          <li key={i.label}>
+            <Link href={i.href} className={cn("inline-flex items-center gap-2 rounded-full border bg-card py-1.5 ps-1.5 pe-3 text-sm transition-colors hover:border-soon/60", focus)}>
+              <span className="grid h-6 min-w-6 place-items-center rounded-full bg-soon px-1.5 text-xs font-bold text-white tabular-nums">{num(i.count)}</span>
+              {i.label}
+              <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden />
+            </Link>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
+
+function Kpi({ icon: Icon, label, value, hint, delta, href, accent }: { icon: LucideIcon; label: string; value: string; hint: string; delta?: Compared; href: string; accent?: boolean }) {
+  return (
+    <Link href={href} className={cn(card, "group relative flex flex-col overflow-hidden p-4 transition-[border-color,box-shadow] duration-200 hover:border-primary/30 hover:shadow-[0_14px_30px_-24px_rgb(112_71_235/0.8)] sm:p-5", focus)}>
+      {accent ? <span aria-hidden className="absolute inset-x-0 top-0 h-0.5 bg-lime" /> : null}
+      <span className="flex items-center justify-between gap-2">
+        <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-muted-foreground">
+          <Icon className="size-4 shrink-0" aria-hidden />
+          <span className="truncate">{label}</span>
+        </span>
+        <TrendChip c={delta} />
+      </span>
+      <span className="mt-3 truncate font-heading text-[1.4rem] leading-none font-extrabold tracking-tight tabular-nums sm:text-[1.75rem]">{value}</span>
+      <span className="mt-2 truncate text-xs text-muted-foreground">{hint}</span>
+    </Link>
+  );
+}
+
+/** Small "+12%" chip, shown only when there is an earlier period to compare with. */
+function TrendChip({ c }: { c?: Compared }) {
+  if (!c || c.previous === null || c.previous === 0) return null;
+  const pct = ((c.value - c.previous) / Math.abs(c.previous)) * 100;
+  const flat = Math.abs(pct) < 0.5;
+  const up = pct >= 0;
+  const Icon = up ? ArrowUpRight : ArrowDownRight;
+  const text = `${up ? "+" : "−"}${Math.abs(pct) >= 100 ? Math.round(Math.abs(pct)) : Math.abs(pct).toFixed(1)}%`;
+  return (
+    <span className={cn("inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[0.7rem] font-semibold tabular-nums", flat ? "bg-muted text-muted-foreground" : up ? "bg-ok-soft text-ok" : "bg-destructive/10 text-destructive")} title="Compared with the previous period">
+      <Icon className="size-3" aria-hidden />
+      {text}
+      <span className="sr-only"> compared with the previous period</span>
+    </span>
+  );
+}
+
+type TrendTab = { id: string; label: string; total: string; series: SeriesPoint[]; format: (v: number) => string; axis?: (v: number) => string };
+
+/** One chart card with a tab per series instead of a card per series. */
+function Trends({ d, className }: { d: OverviewResponse; className?: string }) {
+  const tabs: TrendTab[] = [];
+  if (d.orders) tabs.push({ id: "orders", label: "Orders", total: num(d.orders.placed.value), series: d.orders.series, format: num });
+  if (d.customers) tabs.push({ id: "signups", label: "Sign-ups", total: num(d.customers.new.value), series: d.customers.series, format: num });
+  if (d.finance) tabs.push({ id: "deposits", label: "Deposits", total: money(d.finance.fundingCents.value), series: d.finance.fundingSeries, format: (c) => money(c), axis: (c) => `$${compact(c / 100)}` });
+  const [active, setActive] = React.useState(tabs[0]?.id);
+  const tab = tabs.find((t) => t.id === active) ?? tabs[0];
+  if (!tab) return null;
+  return (
+    <section aria-label="Trends" className={cn(card, "flex flex-col p-4 sm:p-5", className)}>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex gap-0.5 rounded-full bg-muted p-1" role="tablist" aria-label="Chart">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              id={`trend-tab-${t.id}`}
+              aria-selected={t.id === tab.id}
+              aria-controls="trend-panel"
+              onClick={() => setActive(t.id)}
+              className={cn("h-8 rounded-full px-3 text-[0.8rem] font-semibold transition-colors", focus, t.id === tab.id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <p className="text-sm text-muted-foreground">
+          <span className="font-heading text-lg font-extrabold text-foreground tabular-nums">{tab.total}</span> {d.range.preset === "today" ? "today" : "this period"}
+        </p>
+      </div>
+      <div id="trend-panel" role="tabpanel" aria-labelledby={`trend-tab-${tab.id}`} className="grid min-w-0 flex-1">
+        <Bars key={tab.id} tz={d.range.timezone} series={tab.series} unit={d.range.unit} label={tab.label} format={tab.format} axis={tab.axis} />
+      </div>
+    </section>
+  );
+}
+
+type Check = { label: string; value: string; state: "ok" | "warn" | "off"; href: string; progress?: number };
+
+/** The launch switches in one list: what customers can do today and what is still off. */
+function LaunchStatus({ d }: { d: OverviewResponse }) {
+  const rows: Check[] = [];
+  if (d.services) {
+    const s = d.services;
+    rows.push({ label: "Catalog priced", value: `${num(s.priced)} of ${num(s.total)}`, state: s.priced === s.total ? "ok" : "warn", href: "/admin/services", progress: s.total ? s.priced / s.total : 0 });
+    rows.push({ label: "Orderable services", value: num(s.purchasable), state: s.purchasable ? "ok" : "off", href: "/admin/services" });
+    rows.push({ label: "Checkout", value: s.checkoutEnabled ? "On" : "Off", state: s.checkoutEnabled ? "ok" : "off", href: "/admin/settings" });
+  }
+  if (d.finance) rows.push({ label: "Payment methods", value: d.finance.paymentMethods.configured ? `${d.finance.paymentMethods.configured} active` : "Not configured", state: d.finance.paymentMethods.configured ? "ok" : "off", href: "/admin/payments" });
+  if (d.providers) rows.push({ label: "Suppliers", value: d.providers.ready ? `${d.providers.ready} ready` : "Not configured", state: d.providers.ready ? "ok" : "off", href: "/admin/providers" });
+  if (d.ai) rows.push({ label: "AI generation", value: d.ai.emergencyPaused ? "Paused" : d.ai.generation.live ? "Live" : "Off", state: d.ai.emergencyPaused ? "warn" : d.ai.generation.live ? "ok" : "off", href: "/admin/ai" });
+  if (!rows.length) return null;
+  return (
+    <section aria-labelledby="launch-status" className={cn(card, "flex flex-col p-4 sm:p-5")}>
+      <h2 id="launch-status" className="text-sm font-bold">
+        Launch status
+      </h2>
+      <ul className="mt-3 divide-y">
+        {rows.map((r) => (
+          <li key={r.label}>
+            <Link href={r.href} className={cn("-mx-2 flex flex-col rounded-lg px-2 py-2.5 transition-colors hover:bg-muted/60", focus)}>
+              <span className="flex items-center gap-2.5 text-sm">
+                <StatusDot ok={r.state === "ok"} warn={r.state === "warn"} />
+                <span className="min-w-0 flex-1 truncate">{r.label}</span>
+                <span className={cn("shrink-0 font-semibold tabular-nums", r.state === "off" && "text-muted-foreground")}>{r.value}</span>
+                <span className="sr-only">{r.state === "ok" ? " (ready)" : r.state === "warn" ? " (incomplete)" : " (off)"}</span>
+              </span>
+              {r.progress !== undefined ? (
+                <span className="mt-2 ms-[1.125rem] block h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
+                  <span className="block h-full rounded-full bg-primary" style={{ width: `${Math.round(r.progress * 100)}%` }} />
+                </span>
+              ) : null}
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {d.services && !d.services.checkoutEnabled ? <p className="mt-auto pt-3 text-xs text-muted-foreground">Customers can browse the catalog but can&apos;t order yet.</p> : null}
+    </section>
+  );
+}
+
+type ActivityItem = NonNullable<OverviewResponse["activity"]>[number];
+
+/** Recent actions, with runs of the same action (e.g. 59 price updates from one import) folded into one line. */
+function Activity({ items, className }: { items: ActivityItem[]; className?: string }) {
+  const groups: (ActivityItem & { count: number })[] = [];
+  for (const a of items) {
+    const last = groups.at(-1);
+    if (last && last.label === a.label && last.area === a.area && last.actor === a.actor) last.count += 1;
+    else groups.push({ ...a, count: 1 });
+  }
+  return (
+    <section aria-labelledby="recent-activity" className={cn(card, "p-4 sm:p-5", className)}>
+      <h2 id="recent-activity" className="text-sm font-bold">
+        Recent activity
+      </h2>
+      {groups.length ? (
+        <ul className="mt-2 divide-y">
+          {groups.slice(0, 8).map((a) => (
+            <li key={a.id}>
+              <Link href={a.href} className={cn("-mx-2 flex items-center gap-3 rounded-lg px-2 py-2.5 transition-colors hover:bg-muted/60", focus)}>
+                <span className="size-2 shrink-0 rounded-full bg-primary/70" aria-hidden />
+                <span className="min-w-0 flex-1 truncate text-sm">
+                  <span className="font-medium">{a.label}</span>
+                  {a.count > 1 ? <span className="ms-1.5 rounded-full bg-muted px-1.5 py-0.5 text-xs font-semibold text-muted-foreground tabular-nums">×{num(a.count)}</span> : null}
+                  <span className="text-muted-foreground"> · {a.actor}</span>
+                </span>
+                <time dateTime={a.at} className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                  {when(a.at)}
+                </time>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <Quiet text="Nothing has been recorded yet." />
+      )}
+    </section>
+  );
+}
+
+/** Ledger figures, kept apart from deposits: wallet money is owed to customers and is not revenue. */
+function MoneyCard({ f, orderValueCents }: { f: NonNullable<OverviewResponse["finance"]>; orderValueCents: number | null }) {
+  const rows: [string, string, string][] = [
+    ["Revenue to date", "Completed orders, net of refunds", money(f.revenueLifetimeCents)],
+    ...(orderValueCents === null ? [] : ([["Orders placed", "Gross value · not revenue", money(orderValueCents)]] as [string, string, string][])),
+    ["Awaiting delivery", "Paid, not yet delivered", money(f.committedToOrdersCents)],
+    ["Wallet balances", `Owed to ${plural(f.fundedCustomers, "customer")}`, money(f.walletLiabilitiesCents)],
+  ];
+  return (
+    <section aria-labelledby="money" className={cn(card, "p-4 sm:p-5")}>
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 id="money" className="text-sm font-bold">
+          Money
+        </h2>
+        <Link href="/admin/payments" className={cn("text-xs", linkText)}>
+          Payments
+        </Link>
+      </div>
+      <dl className="mt-2 divide-y text-sm">
+        {rows.map(([label, hint, value]) => (
+          <div key={label} className="flex items-baseline justify-between gap-3 py-2">
+            <dt className="min-w-0">
+              <span className="block">{label}</span>
+              <span className="block text-xs text-muted-foreground">{hint}</span>
+            </dt>
+            <dd className="shrink-0 font-semibold tabular-nums">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+function AiCard({ ai, periodWord }: { ai: NonNullable<OverviewResponse["ai"]>; periodWord: string }) {
+  const gen = ai.emergencyPaused ? { label: "Paused", ok: false, warn: true } : ai.generation.live ? { label: "Live", ok: true, warn: false } : { label: "Off", ok: false, warn: false };
+  const rows: [string, string, boolean, boolean][] = [
+    ["AI generation", gen.label, gen.ok, gen.warn],
+    ["Verified AI providers", ai.providersActive ? `${ai.providersActive} of ${ai.providersTotal}` : "None", ai.providersActive > 0, false],
+    ["Automation runs", ai.automation.runs ? `${num(ai.automation.runs)}${ai.automation.failed ? ` · ${num(ai.automation.failed)} failed` : ""}` : "None", ai.automation.runs > 0 && !ai.automation.failed, ai.automation.failed > 0],
+    ["Social publishing", ai.publishingProviders ? plural(ai.publishingProviders, "network") : "Off", ai.publishingProviders > 0, false],
+  ];
+  return (
+    <section aria-labelledby="ai-automation" className={cn(card, "p-4 sm:p-5")}>
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 id="ai-automation" className="text-sm font-bold">
+          AI &amp; automation
+        </h2>
+        <Link href="/admin/ai" className={cn("text-xs", linkText)}>
+          Manage
+        </Link>
+      </div>
+      <ul className="mt-2 space-y-2 text-sm">
+        {rows.map(([label, value, ok, warn]) => (
+          <li key={label} className="flex items-center gap-2.5">
+            <StatusDot ok={ok} warn={warn} />
+            <span className="min-w-0 flex-1 truncate">{label}</span>
+            <span className={cn("shrink-0 font-semibold tabular-nums", !ok && !warn && "text-muted-foreground")}>{value}</span>
+          </li>
+        ))}
+      </ul>
+      {ai.requests || ai.errors || ai.estimatedCostMicros ? (
+        <p className="mt-3 border-t pt-3 text-xs text-muted-foreground">
+          {plural(ai.requests, "request")} {periodWord} · {plural(ai.errors, "error")} · {micros(ai.estimatedCostMicros)} estimated. From Sociotix&apos;s records, not provider invoices.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function Quiet({ text }: { text: string }) {
+  return (
+    <p className="mt-2 flex items-center gap-2 py-3 text-sm text-muted-foreground">
+      <CircleDashed className="size-4 shrink-0" aria-hidden />
+      {text}
+    </p>
+  );
+}
+
+/* Shared with the Reports page (live-reports.tsx): keep these signatures stable. */
 
 export function Panel({ title, aside, className, children }: { title: string; aside?: React.ReactNode; className?: string; children: React.ReactNode }) {
   return (
@@ -356,30 +567,6 @@ export function Delta({ c }: { c: Compared }) {
       {up ? "+" : "−"}
       {Math.abs(pct) >= 100 ? Math.round(Math.abs(pct)) : Math.abs(pct).toFixed(1)}%<span className="font-normal text-muted-foreground"> vs previous period</span>
     </span>
-  );
-}
-
-function Kpi({ icon: Icon, label, value, sub, delta, href, tone, alert }: { icon: LucideIcon; label: string; value: string; sub: string; delta?: Compared; href: string; tone?: "lime"; alert?: boolean }) {
-  return (
-    <Link href={href} className={cn(card, "group relative flex flex-col overflow-hidden p-4 transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-px hover:border-primary/30 hover:shadow-[0_14px_30px_-24px_rgb(112_71_235/0.8)] focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none motion-reduce:transition-none motion-reduce:hover:translate-y-0")}>
-      {tone === "lime" ? <span aria-hidden className="absolute inset-x-0 top-0 h-0.5 bg-lime" /> : null}
-      <span className="flex items-center justify-between gap-2 text-[0.8rem] font-medium text-muted-foreground">
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/[0.08] text-primary dark:bg-primary/20 dark:text-[#c4b5ff]" aria-hidden>
-            <Icon className="size-3.5" />
-          </span>
-          <span className="truncate">{label}</span>
-        </span>
-        {alert ? <span className="size-2 shrink-0 rounded-full bg-soon" aria-label="Needs attention" /> : <ArrowRight className="size-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />}
-      </span>
-      <span className="mt-3 truncate font-heading text-[1.65rem] leading-none font-extrabold tracking-tight tabular-nums">{value}</span>
-      <span className="mt-2 text-xs text-muted-foreground">{sub}</span>
-      {delta ? (
-        <span className="mt-1 text-xs">
-          <Delta c={delta} />
-        </span>
-      ) : null}
-    </Link>
   );
 }
 
@@ -499,37 +686,6 @@ export function HBars({ items, format, empty }: { items: { key: string; label: s
   );
 }
 
-export function Funnel({ steps }: { steps: { label: string; value: number }[] }) {
-  const max = Math.max(steps[0]?.value ?? 0, 1);
-  return (
-    <ul className="space-y-2.5">
-      {steps.map((s) => (
-        <li key={s.label}>
-          <span className="flex items-baseline justify-between gap-2 text-sm">
-            <span className="min-w-0">{s.label}</span>
-            <span className="shrink-0 font-semibold tabular-nums">{num(s.value)}</span>
-          </span>
-          <span className="mt-1 block h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
-            <span className="block h-full rounded-full bg-primary" style={{ width: `${s.value ? Math.max((s.value / max) * 100, 2) : 0}%` }} />
-          </span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-export function Money({ label, hint, value }: { label: string; hint: string; value: string }) {
-  return (
-    <div className="flex items-baseline justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
-      <dt className="min-w-0">
-        <span className="block font-medium">{label}</span>
-        <span className="block text-xs text-muted-foreground">{hint}</span>
-      </dt>
-      <dd className="shrink-0 font-semibold tabular-nums">{value}</dd>
-    </div>
-  );
-}
-
 export function Empty({ text }: { text: string }) {
   return (
     <div className="grid min-h-32 place-items-center rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
@@ -544,119 +700,3 @@ export function Empty({ text }: { text: string }) {
 export function StatusDot({ ok, warn }: { ok: boolean; warn?: boolean }) {
   return <span className={cn("size-2 shrink-0 rounded-full", ok ? "bg-ok" : warn ? "bg-soon" : "bg-off")} aria-hidden />;
 }
-
-type OpTile = { icon: LucideIcon; label: string; value: string; detail: string; href: string; state: "ok" | "attention" | "off" };
-
-function Operations({ d }: { d: OverviewResponse }) {
-  const tiles: OpTile[] = [];
-  const count = (v: number, ok: string, attention: string) => ({ value: num(v), detail: v ? attention : ok, state: (v ? "attention" : "ok") as OpTile["state"] });
-  if (d.orders) {
-    tiles.push({ icon: Package, label: "Orders awaiting review", href: "/admin/orders?status=pending_review", ...count(d.orders.queues.review, "Queue is clear", "Approve or reject to start work") });
-    tiles.push({ icon: AlertTriangle, label: "Waiting on customers", href: "/admin/orders?status=needs_customer_action", ...count(d.orders.queues.needsInfo, "Nothing pending", "Customers must update details"), state: "ok" });
-    tiles.push({ icon: Workflow, label: "Ready or in progress", href: "/admin/orders?status=open", value: num(d.orders.queues.ready + d.orders.queues.inProgress), detail: `${num(d.orders.queues.ready)} ready · ${num(d.orders.queues.inProgress)} in progress`, state: "ok" });
-  }
-  if (d.providers) {
-    tiles.push({ icon: ShieldAlert, label: "Uncertain provider outcomes", href: "/admin/providers", ...count(d.providers.unknownOutcomes, "None to resolve", "Resolve before retrying") });
-    tiles.push(
-      d.providers.ready
-        ? { icon: Store, label: "Provider integrations", href: "/admin/providers", value: `${d.providers.ready} ready`, detail: `${num(d.providers.activeAttempts)} active attempt${d.providers.activeAttempts === 1 ? "" : "s"}`, state: "ok" }
-        : { icon: Store, label: "Provider integrations", href: "/admin/providers", value: "Not configured", detail: d.providers.total ? `${d.providers.total} added, none enabled and reviewed` : "No providers added", state: "off" },
-    );
-  }
-  if (d.finance) {
-    tiles.push({ icon: Wallet, label: "Deposits to verify", href: "/admin/payments?status=under_review", ...count(d.finance.depositsAwaitingReview, "Nothing to verify", "Check the receipt, then credit") });
-    tiles.push(
-      d.finance.paymentMethods.configured
-        ? { icon: CircleCheck, label: "Payment methods", href: "/admin/payments", value: `${d.finance.paymentMethods.configured} of ${d.finance.paymentMethods.total}`, detail: "Accepting deposit requests", state: "ok" }
-        : { icon: CircleCheck, label: "Payment methods", href: "/admin/payments", value: "Not configured", detail: "No method accepts deposits yet", state: "off" },
-    );
-  }
-  if (d.support) tiles.push({ icon: Inbox, label: "Tickets needing a reply", href: "/admin/support", ...count(d.support.needsReply, "All caught up", `${num(d.support.waiting)} waiting on customers`) });
-  if (d.referrals) tiles.push({ icon: Flag, label: "Flagged referrals", href: "/admin/referrals", ...count(d.referrals.flaggedOpen, "No signals to review", `${num(d.referrals.underReview)} under review`) });
-  if (!tiles.length) return null;
-  return (
-    <Section title="Operational health" description="Current state, not limited to the selected period.">
-      <ul className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
-        {tiles.map((t) => (
-          <li key={t.label} className="min-w-0">
-            <Link href={t.href} className={cn(card, "group flex h-full items-start gap-3 p-3.5 transition-colors hover:border-primary/30 focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none", t.state === "attention" && "border-soon/40 bg-soon-soft/30")}>
-              <span className={cn("grid size-9 shrink-0 place-items-center rounded-xl", t.state === "attention" ? "bg-soon-soft text-soon" : t.state === "off" ? "bg-off-soft text-off" : "bg-ok-soft text-ok")} aria-hidden>
-                <t.icon className="size-4" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-xs font-medium text-muted-foreground">{t.label}</span>
-                <span className="mt-0.5 block font-heading text-lg leading-tight font-extrabold tabular-nums">{t.value}</span>
-                <span className="mt-0.5 block text-xs text-muted-foreground">
-                  <span className="sr-only">{t.state === "attention" ? "Needs attention. " : t.state === "off" ? "Not configured. " : "OK. "}</span>
-                  {t.detail}
-                </span>
-              </span>
-              <ArrowRight className="mt-1 size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </Section>
-  );
-}
-
-function AiPanel({ ai, periodWord }: { ai: NonNullable<OverviewResponse["ai"]>; periodWord: string }) {
-  const genState = ai.emergencyPaused ? { label: "Paused (emergency)", icon: PauseCircle, ok: false, warn: true } : ai.generation.live ? { label: "Live", icon: Sparkles, ok: true, warn: false } : { label: "Off", icon: Bot, ok: false, warn: false };
-  const tokens = ai.inputTokens === null ? "Not reported" : num((ai.inputTokens ?? 0) + (ai.outputTokens ?? 0));
-  return (
-    <Section title="AI & automation" description="Usage estimates from Sociotix's own records, not provider invoices.">
-      <div className={cn(card, "p-4 sm:p-5")}>
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-          <span className="flex items-center gap-2">
-            <StatusDot ok={genState.ok} warn={genState.warn} />
-            AI generation: <span className="font-semibold">{genState.label}</span>
-          </span>
-          <span className="flex items-center gap-2">
-            <StatusDot ok={ai.providersActive > 0} />
-            Providers verified: <span className="font-semibold tabular-nums">{ai.providersActive ? `${ai.providersActive} of ${ai.providersTotal}` : "None"}</span>
-          </span>
-          <Link href="/admin/ai" className="ms-auto inline-flex items-center gap-1 text-sm font-semibold text-primary hover:underline dark:text-[#b9a6ff]">
-            AI Management <ArrowRight className="size-3.5" aria-hidden />
-          </Link>
-        </div>
-        {!ai.generation.live && ai.generation.reason ? <p className="mt-1.5 text-xs text-muted-foreground">{ai.generation.reason}</p> : null}
-        <dl className="mt-4 grid grid-cols-2 gap-3 2xl:grid-cols-4">
-          <Stat label={`Requests ${periodWord}`} value={num(ai.requests)} />
-          <Stat label="Errors" value={num(ai.errors)} warn={ai.errors > 0} />
-          <Stat label="Tokens" value={tokens} />
-          <Stat label="Estimated cost" value={micros(ai.estimatedCostMicros)} />
-        </dl>
-        {ai.blocked ? <p className="mt-2 text-xs text-muted-foreground">{num(ai.blocked)} request{ai.blocked === 1 ? " was" : "s were"} stopped by allowances or budgets.</p> : null}
-        <div className="mt-5 border-t pt-4">
-          <h3 className="flex items-center gap-2 text-sm font-bold">
-            <Workflow className="size-4 text-muted-foreground" aria-hidden /> Internal automations
-          </h3>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {ai.automation.runs ? (
-              <>
-                <span className="font-semibold text-foreground tabular-nums">{num(ai.automation.runs)}</span> run{ai.automation.runs === 1 ? "" : "s"} {periodWord}: {num(ai.automation.succeeded)} succeeded, {num(ai.automation.skipped)} skipped, {num(ai.automation.failed)} failed.
-              </>
-            ) : (
-              `No automation runs ${periodWord}.`
-            )}{" "}
-            These run inside Sociotix.
-          </p>
-          <p className="mt-2 flex items-center gap-2 text-sm">
-            <StatusDot ok={ai.publishingProviders > 0} />
-            External publishing: <span className="font-semibold">{ai.publishingProviders ? `${ai.publishingProviders} network${ai.publishingProviders === 1 ? "" : "s"} enabled` : "Off"}</span>
-          </p>
-        </div>
-      </div>
-    </Section>
-  );
-}
-
-function Stat({ label, value, warn }: { label: string; value: string; warn?: boolean }) {
-  return (
-    <div className="min-w-0 rounded-xl bg-muted/50 p-3">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className={cn("mt-1 font-heading text-lg leading-tight font-extrabold break-words tabular-nums", warn && "text-destructive")}>{value}</dd>
-    </div>
-  );
-}
-
