@@ -3,7 +3,8 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarRange, CircleCheck, CircleDashed, Flag, Inbox, type LucideIcon, Package, RefreshCw, ShieldAlert, Users, Wallet } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarRange, Check, CircleCheck, CircleDashed, ExternalLink, Flag, Inbox, type LucideIcon, Package, PenLine, RefreshCw, ShieldAlert, Tag, UserPlus, Users, Wallet } from "lucide-react";
+import { useViewer } from "@/components/auth/viewer";
 import { type Compared, type OverviewResponse, RANGE_PRESETS, type RangePreset, type SeriesPoint } from "@/lib/admin-overview";
 import { api, ApiError } from "@/lib/live-account";
 import { ORDER_STATUS_META, type OrderStatus } from "@/lib/orders";
@@ -13,9 +14,10 @@ import { cn } from "@/lib/utils";
  * Live Admin Overview (Phase 5H-A, redesigned in DEP-02). Everything comes from GET /api/admin/overview, which only
  * returns the sections this viewer's role may see. Nothing is polled; Refresh fetches again. All periods are UTC days.
  *
- * Layout, top to bottom: what needs action now → four key numbers → one tabbed trend chart beside the launch status
- * checklist → order insights (once orders exist) → recent activity beside money and AI. Each card carries one short
- * line of context at most; details live on the linked pages.
+ * Layout, top to bottom: a greeting with a one-line summary → quick actions → what needs action now (only when
+ * something does) → four key numbers with 30-day trend lines → one tabbed trend chart beside the launch checklist
+ * (until every step is done) → order insights (once orders exist) → recent activity beside money and AI. Each card
+ * carries one short line of context at most; details live on the linked pages.
  */
 
 export const money = (cents: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: Math.abs(cents) >= 1_000_000 ? 0 : 2 }).format(cents / 100);
@@ -79,21 +81,27 @@ export function LiveAdminOverview() {
     router.replace(`${pathname}?${u}`, { scroll: false });
   };
   const today = new Date().toLocaleDateString("en-CA", { timeZone: d?.range.timezone ?? "UTC" });
+  const viewer = useViewer();
+  const firstName = viewer?.name.trim().split(/\s+/)[0] ?? "";
 
   return (
     <div className="mx-auto max-w-[88rem] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
-      <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0">
-          <h1 className="font-heading text-[1.6rem] leading-tight font-extrabold tracking-tight sm:text-[1.85rem]">Overview</h1>
-          <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground" aria-live="polite">
-            <CalendarRange className="size-4 shrink-0" aria-hidden />
+          <p className="text-sm font-medium text-muted-foreground">Overview</p>
+          {/* The greeting uses the browser's clock, so it renders only after the data loads (client-side), never on the server. */}
+          <h1 className="mt-1 font-heading text-[1.6rem] leading-tight font-extrabold tracking-tight sm:text-[1.85rem]">
             {d ? (
-              <span className="truncate">
-                {d.range.label} · Updated {time(d.generatedAt)}
-              </span>
+              <>
+                {greeting(new Date().getHours())}
+                {firstName ? `, ${firstName}` : ""}
+              </>
             ) : (
-              "Loading…"
+              <span className="inline-block h-[1.2em] w-64 max-w-full animate-pulse rounded-lg bg-muted align-middle motion-reduce:animate-none" aria-label="Overview" />
             )}
+          </h1>
+          <p className="mt-1.5 text-[0.95rem] text-muted-foreground" aria-live="polite">
+            {d ? summary(d) : "Loading your overview…"}
           </p>
         </div>
         <div className="flex min-w-0 flex-col gap-2 lg:items-end">
@@ -137,8 +145,18 @@ export function LiveAdminOverview() {
               </button>
             </form>
           ) : null}
+          {d ? (
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <CalendarRange className="size-3.5 shrink-0" aria-hidden />
+              <span className="truncate">
+                {d.range.label} · Updated {time(d.generatedAt)}
+              </span>
+            </p>
+          ) : null}
         </div>
       </header>
+
+      <QuickActions sections={viewer?.sections ?? []} />
 
       {state.error && state.key === key ? (
         <div role="alert" className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/30 bg-destructive/[0.05] p-4 text-sm">
@@ -178,15 +196,17 @@ function Skeleton() {
 function Dashboard({ d, stale }: { d: OverviewResponse; stale: boolean }) {
   const periodWord = d.range.preset === "today" ? "today" : "in this period";
   const noOrdersYet = d.orders ? d.orders.total === 0 : false;
+  const steps = launchSteps(d);
+  const showGuide = steps.length > 0 && steps.some((s) => !s.done);
   return (
     <div className={cn("mt-6 space-y-6 transition-opacity", stale && "opacity-60")} aria-busy={stale}>
       <Attention d={d} />
 
-      {/* Key numbers: one value and one short line each. */}
+      {/* Key numbers: one value, one short line and a small trend line each. */}
       {d.customers || d.orders || d.finance ? (
         <section aria-label="Key figures" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {d.customers ? <Kpi icon={Users} label="Customers" value={num(d.customers.total)} hint={`${num(d.customers.new.value)} new ${periodWord}`} delta={d.customers.new} href="/admin/customers" /> : null}
-          {d.orders ? <Kpi icon={Package} label="Orders" value={num(d.orders.placed.value)} hint={`${num(d.orders.total)} all time`} delta={d.orders.placed} href="/admin/orders" /> : null}
+          {d.customers ? <Kpi icon={Users} label="Customers" value={num(d.customers.total)} hint={`${num(d.customers.new.value)} new ${periodWord}`} delta={d.customers.new} href="/admin/customers" series={d.customers.series} /> : null}
+          {d.orders ? <Kpi icon={Package} label="Orders" value={num(d.orders.placed.value)} hint={`${num(d.orders.total)} all time`} delta={d.orders.placed} href="/admin/orders" series={d.orders.series} /> : null}
           {d.finance ? (
             <Kpi
               icon={CircleCheck}
@@ -198,15 +218,15 @@ function Dashboard({ d, stale }: { d: OverviewResponse; stale: boolean }) {
               accent
             />
           ) : null}
-          {d.finance ? <Kpi icon={Wallet} label="Wallet deposits" value={money(d.finance.fundingCents.value)} hint={`${plural(d.finance.fundingCount, "deposit")} · not revenue`} delta={d.finance.fundingCents} href="/admin/payments" /> : null}
+          {d.finance ? <Kpi icon={Wallet} label="Wallet deposits" value={money(d.finance.fundingCents.value)} hint={`${plural(d.finance.fundingCount, "deposit")} · not revenue`} delta={d.finance.fundingCents} href="/admin/payments" series={d.finance.fundingSeries} /> : null}
         </section>
       ) : null}
 
-      {/* Trend chart beside the launch checklist. */}
-      {d.orders || d.customers || d.finance || d.services ? (
+      {/* Trend chart beside the launch checklist, which disappears once every step is done. */}
+      {d.orders || d.customers || d.finance || showGuide ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          {d.orders || d.customers || d.finance ? <Trends d={d} className={d.services ? "lg:col-span-2" : "lg:col-span-3"} /> : null}
-          <LaunchStatus d={d} />
+          {d.orders || d.customers || d.finance ? <Trends d={d} className={showGuide ? "lg:col-span-2" : "lg:col-span-3"} /> : null}
+          {showGuide ? <LaunchGuide steps={steps} checkoutOff={d.services ? !d.services.checkoutEnabled : false} /> : null}
         </div>
       ) : null}
 
@@ -262,28 +282,79 @@ function Dashboard({ d, stale }: { d: OverviewResponse; stale: boolean }) {
   );
 }
 
-/** Only what needs a person now. Zero everywhere collapses to one "All clear" line. */
-function Attention({ d }: { d: OverviewResponse }) {
-  const items: { icon: LucideIcon; label: string; count: number; href: string }[] = [];
+export const greeting = (hour: number) => (hour < 5 ? "Good evening" : hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening");
+
+type AttentionItem = { icon: LucideIcon; label: string; count: number; href: string };
+
+/** Work queues the viewer's role can see, in priority order. */
+function attentionItems(d: OverviewResponse): AttentionItem[] {
+  const items: AttentionItem[] = [];
   if (d.orders) items.push({ icon: Package, label: "orders to review", count: d.orders.queues.review, href: "/admin/orders?status=pending_review" });
   if (d.finance) items.push({ icon: Wallet, label: "deposits to verify", count: d.finance.depositsAwaitingReview, href: "/admin/payments?status=under_review" });
   if (d.support) items.push({ icon: Inbox, label: "tickets need a reply", count: d.support.needsReply, href: "/admin/support" });
   if (d.providers) items.push({ icon: ShieldAlert, label: "uncertain supplier outcomes", count: d.providers.unknownOutcomes, href: "/admin/providers" });
   if (d.referrals) items.push({ icon: Flag, label: "flagged referrals", count: d.referrals.flaggedOpen, href: "/admin/referrals" });
-  if (!items.length) return null;
-  const due = items.filter((i) => i.count > 0);
-  if (!due.length) {
-    return (
-      <div className={cn(card, "flex items-center gap-3 px-4 py-3")} role="status">
-        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-ok-soft text-ok" aria-hidden>
-          <CircleCheck className="size-4" />
-        </span>
-        <p className="text-sm">
-          <span className="font-semibold">All clear.</span> <span className="text-muted-foreground">Nothing needs your attention right now.</span>
-        </p>
-      </div>
-    );
+  return items;
+}
+
+/** One sentence under the greeting: what happened in the period and whether anything is waiting. */
+export function summary(d: OverviewResponse): string {
+  const span = d.range.preset === "today" ? "today" : "in this period";
+  const signups = d.customers?.new.value;
+  const orders = d.orders?.placed.value;
+  const parts: string[] = [];
+  if (signups !== undefined && orders !== undefined && !signups && !orders) parts.push(`No new sign-ups or orders ${span} yet.`);
+  else {
+    const bits = [signups !== undefined ? plural(signups, "new sign-up") : null, orders !== undefined ? plural(orders, "order") : null].filter(Boolean);
+    if (bits.length) parts.push(`${bits.join(" and ")} ${span}.`);
   }
+  const items = attentionItems(d);
+  if (items.length) {
+    const due = items.reduce((s, i) => s + i.count, 0);
+    parts.push(due ? `${plural(due, "item")} ${due === 1 ? "needs" : "need"} your attention.` : "Nothing needs your attention.");
+  }
+  return parts.join(" ");
+}
+
+/** Shortcuts to the most frequent jobs, limited to the sections this role can open. */
+function QuickActions({ sections }: { sections: string[] }) {
+  const actions: { section: string; label: string; href: string; icon: LucideIcon }[] = [
+    { section: "services", label: "Edit prices", href: "/admin/services", icon: Tag },
+    { section: "customers", label: "Customers", href: "/admin/customers", icon: Users },
+    { section: "support", label: "Support inbox", href: "/admin/support", icon: Inbox },
+    { section: "blog", label: "Write a post", href: "/admin/blog/new", icon: PenLine },
+    { section: "staff", label: "Invite staff", href: "/admin/staff", icon: UserPlus },
+  ];
+  const pill = cn("relative inline-flex h-9 shrink-0 items-center gap-2 rounded-full border bg-card px-3.5 text-sm font-medium whitespace-nowrap transition-colors hover:border-primary/30 hover:bg-primary/[0.04]", focus);
+  return (
+    <nav aria-label="Quick actions" className="-mx-4 mt-5 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+      <ul className="flex gap-2">
+        {actions
+          .filter((a) => sections.includes(a.section))
+          .map((a) => (
+            <li key={a.href}>
+              <Link href={a.href} className={pill}>
+                <a.icon className="size-4 text-primary dark:text-[#b9a6ff]" aria-hidden />
+                {a.label}
+              </Link>
+            </li>
+          ))}
+        <li>
+          <a href="/" target="_blank" rel="noopener" className={pill}>
+            <ExternalLink className="size-4 text-primary dark:text-[#b9a6ff]" aria-hidden />
+            View website
+            <span className="sr-only"> (opens in a new tab)</span>
+          </a>
+        </li>
+      </ul>
+    </nav>
+  );
+}
+
+/** Only what needs a person now; nothing at all when every queue is empty (the summary line says so). */
+function Attention({ d }: { d: OverviewResponse }) {
+  const due = attentionItems(d).filter((i) => i.count > 0);
+  if (!due.length) return null;
   return (
     <section aria-labelledby="needs-attention" className={cn(card, "border-soon/40 bg-soon-soft/40 p-3 sm:p-4")}>
       <h2 id="needs-attention" className="px-1 text-sm font-bold">
@@ -304,7 +375,7 @@ function Attention({ d }: { d: OverviewResponse }) {
   );
 }
 
-function Kpi({ icon: Icon, label, value, hint, delta, href, accent }: { icon: LucideIcon; label: string; value: string; hint: string; delta?: Compared; href: string; accent?: boolean }) {
+function Kpi({ icon: Icon, label, value, hint, delta, href, accent, series }: { icon: LucideIcon; label: string; value: string; hint: string; delta?: Compared; href: string; accent?: boolean; series?: SeriesPoint[] }) {
   return (
     <Link href={href} className={cn(card, "group relative flex flex-col overflow-hidden p-4 transition-[border-color,box-shadow] duration-200 hover:border-primary/30 hover:shadow-[0_14px_30px_-24px_rgb(112_71_235/0.8)] sm:p-5", focus)}>
       {accent ? <span aria-hidden className="absolute inset-x-0 top-0 h-0.5 bg-lime" /> : null}
@@ -315,9 +386,32 @@ function Kpi({ icon: Icon, label, value, hint, delta, href, accent }: { icon: Lu
         </span>
         <TrendChip c={delta} />
       </span>
-      <span className="mt-3 truncate font-heading text-[1.4rem] leading-none font-extrabold tracking-tight tabular-nums sm:text-[1.75rem]">{value}</span>
+      <span className="mt-3 flex items-end justify-between gap-3">
+        <span className="min-w-0 truncate font-heading text-[1.4rem] leading-none font-extrabold tracking-tight tabular-nums sm:text-[1.75rem]">{value}</span>
+        {series ? <Sparkline series={series} /> : null}
+      </span>
       <span className="mt-2 truncate text-xs text-muted-foreground">{hint}</span>
     </Link>
+  );
+}
+
+/**
+ * Tiny trend line for a key number (decorative: the tabbed chart below has the same data with axes, tooltips and a
+ * table). Hidden on the narrowest screens and when there is no history yet.
+ */
+function Sparkline({ series }: { series: SeriesPoint[] }) {
+  const pts = series.filter((p) => !p.beforeData);
+  if (pts.length < 2) return null;
+  const w = 96;
+  const h = 32;
+  const max = Math.max(...pts.map((p) => p.value), 1);
+  const xy = pts.map((p, i) => [(i / (pts.length - 1)) * w, h - 2 - (p.value / max) * (h - 4)] as const);
+  const line = xy.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join(" ");
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="hidden h-8 w-20 shrink-0 text-primary min-[420px]:block sm:w-24 dark:text-[#9277f4]" aria-hidden focusable="false">
+      <path d={`${line} L${w} ${h} L0 ${h} Z`} fill="currentColor" opacity={0.1} />
+      <path d={line} fill="none" stroke="currentColor" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+    </svg>
   );
 }
 
@@ -379,46 +473,77 @@ function Trends({ d, className }: { d: OverviewResponse; className?: string }) {
   );
 }
 
-type Check = { label: string; value: string; state: "ok" | "warn" | "off"; href: string; progress?: number };
+type Step = { id: string; label: string; done: boolean; href: string; detail: string; progress?: number };
 
-/** The launch switches in one list: what customers can do today and what is still off. */
-function LaunchStatus({ d }: { d: OverviewResponse }) {
-  const rows: Check[] = [];
-  if (d.services) {
-    const s = d.services;
-    rows.push({ label: "Catalog priced", value: `${num(s.priced)} of ${num(s.total)}`, state: s.priced === s.total ? "ok" : "warn", href: "/admin/services", progress: s.total ? s.priced / s.total : 0 });
-    rows.push({ label: "Orderable services", value: num(s.purchasable), state: s.purchasable ? "ok" : "off", href: "/admin/services" });
-    rows.push({ label: "Checkout", value: s.checkoutEnabled ? "On" : "Off", state: s.checkoutEnabled ? "ok" : "off", href: "/admin/settings" });
+/**
+ * The launch steps the overview can verify from real records, in the order they are usually done. Each step ticks
+ * itself off from data, never by hand. Opening checkout stays a deliberate decision after the launch sign-off.
+ */
+export function launchSteps(d: OverviewResponse): Step[] {
+  const steps: Step[] = [];
+  const s = d.services;
+  if (s) {
+    const left = s.total - s.priced;
+    steps.push({ id: "price", label: "Price every service", done: left <= 0, href: "/admin/services?pricing=unpriced", detail: left > 0 ? `${num(s.priced)} of ${num(s.total)} priced · ${plural(left, "service")} left` : `All ${num(s.total)} priced`, progress: s.total ? s.priced / s.total : 0 });
   }
-  if (d.finance) rows.push({ label: "Payment methods", value: d.finance.paymentMethods.configured ? `${d.finance.paymentMethods.configured} active` : "Not configured", state: d.finance.paymentMethods.configured ? "ok" : "off", href: "/admin/payments" });
-  if (d.providers) rows.push({ label: "Suppliers", value: d.providers.ready ? `${d.providers.ready} ready` : "Not configured", state: d.providers.ready ? "ok" : "off", href: "/admin/providers" });
-  if (d.ai) rows.push({ label: "AI generation", value: d.ai.emergencyPaused ? "Paused" : d.ai.generation.live ? "Live" : "Off", state: d.ai.emergencyPaused ? "warn" : d.ai.generation.live ? "ok" : "off", href: "/admin/ai" });
-  if (!rows.length) return null;
+  if (d.finance) steps.push({ id: "payments", label: "Add a payment method", done: d.finance.paymentMethods.configured > 0, href: "/admin/payments", detail: d.finance.paymentMethods.configured ? `${num(d.finance.paymentMethods.configured)} active` : "How customers fund their wallet" });
+  if (d.providers) steps.push({ id: "suppliers", label: "Connect a supplier", done: d.providers.ready > 0, href: "/admin/providers", detail: d.providers.ready ? `${num(d.providers.ready)} ready` : "Who delivers the orders" });
+  if (s) {
+    steps.push({ id: "checks", label: "Pass the launch checks", done: s.purchasable > 0, href: "/admin/services?purchase=not_enabled", detail: s.purchasable ? `${plural(s.purchasable, "service")} ready to sell` : "Every check signed off per service" });
+    steps.push({ id: "checkout", label: "Open checkout", done: s.checkoutEnabled, href: "/admin/settings", detail: s.checkoutEnabled ? "Customers can order" : "Last step, after the launch sign-off" });
+  }
+  return steps;
+}
+
+/** A short to-do list with progress. The first open step is highlighted as "Next". */
+function LaunchGuide({ steps, checkoutOff }: { steps: Step[]; checkoutOff: boolean }) {
+  const doneCount = steps.filter((s) => s.done).length;
+  const next = steps.find((s) => !s.done);
   return (
-    <section aria-labelledby="launch-status" className={cn(card, "flex flex-col p-4 sm:p-5")}>
-      <h2 id="launch-status" className="text-sm font-bold">
-        Launch status
-      </h2>
-      <ul className="mt-3 divide-y">
-        {rows.map((r) => (
-          <li key={r.label}>
-            <Link href={r.href} className={cn("-mx-2 flex flex-col rounded-lg px-2 py-2.5 transition-colors hover:bg-muted/60", focus)}>
-              <span className="flex items-center gap-2.5 text-sm">
-                <StatusDot ok={r.state === "ok"} warn={r.state === "warn"} />
-                <span className="min-w-0 flex-1 truncate">{r.label}</span>
-                <span className={cn("shrink-0 font-semibold tabular-nums", r.state === "off" && "text-muted-foreground")}>{r.value}</span>
-                <span className="sr-only">{r.state === "ok" ? " (ready)" : r.state === "warn" ? " (incomplete)" : " (off)"}</span>
-              </span>
-              {r.progress !== undefined ? (
-                <span className="mt-2 ms-[1.125rem] block h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
-                  <span className="block h-full rounded-full bg-primary" style={{ width: `${Math.round(r.progress * 100)}%` }} />
+    <section aria-labelledby="launch-guide" className={cn(card, "flex flex-col p-4 sm:p-5")}>
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 id="launch-guide" className="text-sm font-bold">
+          Launch checklist
+        </h2>
+        <span className="text-xs font-semibold text-muted-foreground tabular-nums">
+          {doneCount} of {steps.length} done
+        </span>
+      </div>
+      <span className="mt-3 block h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label="Launch progress" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={doneCount}>
+        <span className="block h-full rounded-full bg-primary transition-[width]" style={{ width: `${(doneCount / steps.length) * 100}%` }} />
+      </span>
+      <ol className="mt-3 space-y-1">
+        {steps.map((s, i) => {
+          const isNext = s === next;
+          return (
+            <li key={s.id}>
+              <Link href={s.href} className={cn("group -mx-2 flex items-start gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-muted/60", focus, isNext && "bg-primary/[0.05] hover:bg-primary/[0.08]")}>
+                <span
+                  className={cn("mt-0.5 grid size-6 shrink-0 place-items-center rounded-full text-[0.7rem] font-bold tabular-nums", s.done ? "bg-ok text-white" : isNext ? "bg-primary text-primary-foreground" : "border-2 border-border text-muted-foreground")}
+                  aria-hidden
+                >
+                  {s.done ? <Check className="size-3.5" strokeWidth={3} /> : i + 1}
                 </span>
-              ) : null}
-            </Link>
-          </li>
-        ))}
-      </ul>
-      {d.services && !d.services.checkoutEnabled ? <p className="mt-auto pt-3 text-xs text-muted-foreground">Customers can browse the catalog but can&apos;t order yet.</p> : null}
+                <span className="min-w-0 flex-1">
+                  <span className={cn("flex items-center gap-2 text-sm font-semibold", s.done && "font-medium text-muted-foreground")}>
+                    {s.label}
+                    {isNext ? <span className="rounded-full bg-primary px-1.5 py-px text-[0.65rem] font-bold tracking-wide text-primary-foreground uppercase">Next</span> : null}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">{s.detail}</span>
+                  {s.progress !== undefined && !s.done ? (
+                    <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
+                      <span className="block h-full rounded-full bg-primary/60" style={{ width: `${Math.round(s.progress * 100)}%` }} />
+                    </span>
+                  ) : null}
+                </span>
+                <span className="sr-only">{s.done ? " (done)" : " (to do)"}</span>
+                <ArrowRight className="mt-1 size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden />
+              </Link>
+            </li>
+          );
+        })}
+      </ol>
+      {checkoutOff ? <p className="mt-auto pt-3 text-xs text-muted-foreground">Until then, customers can browse the catalog but can&apos;t order.</p> : null}
     </section>
   );
 }

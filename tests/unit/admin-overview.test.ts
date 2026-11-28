@@ -37,13 +37,47 @@ describe("resolveRange", () => {
 describe("dashboard copy", () => {
   it("labels money honestly and never calls deposits revenue", () => {
     const ui = readFileSync("src/components/admin/live-overview.tsx", "utf8");
-    expect(ui).toMatch(/>Overview<\/h1>|>\s*Overview\s*<\/h1>/);
     expect(ui).toMatch(/not revenue/);
     // Wallet deposits are never labelled revenue, and the attention strip only lists items that need action.
     expect(ui).not.toMatch(/label="Revenue"[^>]*fundingCents/);
-    expect(ui).toMatch(/const due = items\.filter\(\(i\) => i\.count > 0\)/);
-    expect(ui).toMatch(/Not configured/);
+    expect(ui).toMatch(/const due = attentionItems\(d\)\.filter\(\(i\) => i\.count > 0\)/);
+    expect(ui).toMatch(/Last step, after the launch sign-off/); // checkout is never presented as a routine step
     expect(ui).toMatch(/not provider invoices/);
     expect(ui).not.toMatch(/setInterval/); // no polling
+  });
+});
+
+describe("overview greeting, summary and launch checklist", async () => {
+  const { greeting, summary, launchSteps } = await import("@/components/admin/live-overview");
+  const base = {
+    range: { preset: "30d", from: "", to: "", label: "", unit: "day", start: "", end: "", timezone: "UTC" },
+    generatedAt: "",
+    dataSince: null,
+  } as const;
+  const zero = { value: 0, previous: null };
+
+  it("greets by the time of day", () => {
+    expect([3, 9, 13, 20].map(greeting)).toEqual(["Good evening", "Good morning", "Good afternoon", "Good evening"]);
+  });
+
+  it("summarises the period and the queues in one line", () => {
+    const d = {
+      ...base,
+      customers: { total: 0, new: zero, verifiedNew: 0, series: [] },
+      orders: { total: 0, placed: zero, valueCents: zero, byStatus: [], series: [], topServices: [], platforms: [], queues: { review: 2, needsInfo: 0, ready: 0, inProgress: 0 } },
+    } as never;
+    expect(summary(d)).toBe("No new sign-ups or orders in this period yet. 2 items need your attention.");
+  });
+
+  it("ticks steps off from real records only, with checkout last", () => {
+    const d = {
+      ...base,
+      services: { total: 118, visible: 118, priced: 59, purchasable: 0, checkoutEnabled: false },
+      providers: { ready: 0, total: 0, unknownOutcomes: 0, activeAttempts: 0 },
+    } as never;
+    const steps = launchSteps(d);
+    expect(steps.map((s) => [s.id, s.done])).toEqual([["price", false], ["suppliers", false], ["checks", false], ["checkout", false]]);
+    expect(steps[0].detail).toBe("59 of 118 priced · 59 services left");
+    expect(steps[0].href).toBe("/admin/services?pricing=unpriced");
   });
 });
