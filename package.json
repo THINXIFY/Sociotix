@@ -23,6 +23,7 @@
     "worker": "tsx --conditions=react-server src/worker/index.ts",
     "ops:check": "tsx --conditions=react-server scripts/ops/check.ts",
     "ops:preflight": "tsx --conditions=react-server scripts/ops/preflight.ts",
+    "ops:indexnow": "tsx --conditions=react-server scripts/ops/indexnow.ts",
     "auth:secrets": "tsx scripts/auth/secrets.ts",
     "auth:bootstrap-owner": "tsx --conditions=react-server scripts/auth/bootstrap-owner.ts",
     "auth:reset-mfa": "tsx --conditions=react-server scripts/auth/reset-mfa.ts",

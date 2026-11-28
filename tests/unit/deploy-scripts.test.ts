@@ -71,7 +71,10 @@ describe("deploy/bin scripts", () => {
       'wait_web_healthy "$HEALTH_TIMEOUT"',
       'switch_release "$previous"',
       "record ok",
+      // SEO-02: IndexNow runs only after a healthy, recorded release, and can never fail the deploy.
+      "ops:indexnow",
     ].map(at);
+    expect(s).toContain('ops:indexnow -- --state "$BASE_DIR/indexnow-state.json" || warn ');
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(s).toContain("acquire_lock");
     expect(s).toMatch(/COMMERCE_LOCK == true \]\] && lock=\(--commerce-lock\)/);

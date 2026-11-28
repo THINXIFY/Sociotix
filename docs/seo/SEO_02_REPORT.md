@@ -259,6 +259,22 @@ Every icon is regenerated from the approved 850 px master (`public/brand/Socioti
 
 ---
 
+## 10a. Automatic submission: sitemap and IndexNow
+
+- **Google:**
+  - **Search Console sitemap:** submit `https://sociotix.com/sitemap.xml` once in Search Console. Google then re-reads it on its own schedule.
+  - **The sitemap keeps itself current:** it's generated from the site, so new pages, published blog posts and published products appear in it automatically. `robots.txt` also points to it.
+  - **What isn't used:** Google's old "sitemap ping" was retired in 2023. Its Indexing API is only allowed for job postings and livestream pages, so it isn't used.
+- **Bing, Yandex, Seznam, Naver and the other IndexNow engines:**
+  - **When it runs:** `deploy-sociotix` runs `npm run ops:indexnow` after every healthy production release.
+  - **What it reads:** the live sitemap.
+  - **What it sends:** new URLs on every deploy, and the whole sitemap at most once a week.
+  - **Where it records progress:** `/srv/sociotix/indexnow-state.json`.
+  - **It can't fail a deploy:** it skips itself outside production, and every error is reported on one line.
+  - **Ownership key:** served at `https://sociotix.com/indexnow-key.txt` (production only). It's derived one way from `AUTH_SECRET` with a fixed label, so there's nothing to configure and the secret can't be recovered from it.
+  - **Tested:** the submission plan, the sitemap parsing, the key format, production-only serving, and the deploy-step order with its non-fatal `|| warn`.
+- **Check it after a deploy:** the deploy output ends with an `IndexNow: submitted N URL(s)…` line. Bing Webmaster Tools also shows IndexNow submissions under *IndexNow*.
+
 ## 11. Remaining external SEO tasks (owner)
 
 1. **Deploy** (`sudo deploy-sociotix`). Then spot-check `https://sociotix.com/services/instagram`, `/llms.txt` and `/ai-tools/opengraph-image`. The last one should now return an image instead of a 500.

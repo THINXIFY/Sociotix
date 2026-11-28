@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { generateMetadata as platformMetadata } from "@/app/services/[platform]/page";
 import { metadata as servicesMetadata } from "@/app/services/page";
@@ -172,5 +172,35 @@ describe("search engine verification and auth indexing (SEO-02)", () => {
     expect(await header("/login")).toBeNull();
     expect(await header("/register")).toBeNull();
     for (const p of ["/forgot-password", "/reset-password", "/verify-email", "/admin/login"]) expect(await header(p), p).toBe("noindex, nofollow");
+  });
+});
+
+describe("IndexNow (SEO-02)", () => {
+  it("plans a full resend weekly and otherwise only new URLs", async () => {
+    const { planSubmission, FULL_RESUBMIT_MS } = await import("@/server/seo/indexnow");
+    const now = new Date("2026-12-10T00:00:00Z");
+    const a = "https://sociotix.com/", b = "https://sociotix.com/services", c = "https://sociotix.com/services/instagram";
+    expect(planSubmission([a, b, a], null, now)).toEqual({ urls: [a, b], full: true });
+    const recent = { urls: [a, b], fullAt: new Date(now.getTime() - 60_000).toISOString() };
+    expect(planSubmission([a, b, c], recent, now)).toEqual({ urls: [c], full: false });
+    expect(planSubmission([a, b], recent, now)).toEqual({ urls: [], full: false });
+    const stale = { urls: [a, b], fullAt: new Date(now.getTime() - FULL_RESUBMIT_MS).toISOString() };
+    expect(planSubmission([a, b], stale, now)).toEqual({ urls: [a, b], full: true });
+  });
+
+  it("reads only the site's own URLs from the sitemap, and the key is stable 32-char hex", async () => {
+    const { sitemapUrls, indexNowKey } = await import("@/server/seo/indexnow");
+    const xml = "<urlset><url><loc>https://sociotix.com/</loc></url><url><loc>https://sociotix.com/a?x=1&amp;y=2</loc></url><url><loc>https://evil.example/</loc></url></urlset>";
+    expect(sitemapUrls(xml, "https://sociotix.com")).toEqual(["https://sociotix.com/", "https://sociotix.com/a?x=1&y=2"]);
+    expect(indexNowKey()).toMatch(/^[0-9a-f]{32}$/);
+    expect(indexNowKey()).toBe(indexNowKey());
+  });
+
+  it("serves the key file only in production", async () => {
+    vi.resetModules();
+    vi.doMock("next/server", async (orig) => ({ ...(await orig<typeof import("next/server")>()), connection: async () => {} }));
+    const { GET } = await import("@/app/indexnow-key.txt/route");
+    vi.doUnmock("next/server");
+    expect((await GET()).status).toBe(404); // the test environment isn't production
   });
 });

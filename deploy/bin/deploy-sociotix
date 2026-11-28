@@ -129,6 +129,12 @@ main() {
   record ok "$sha" "$release" "backup $(basename "$dump")"
   systemctl enable --quiet --now sociotix-backup.timer sociotix-healthcheck.timer
 
+  # 8b. SEO-02: tell IndexNow search engines (Bing and others; not Google) about new pages, and the full sitemap once
+  # a week. Production only, and it can never fail a deploy that is already live.
+  if [[ $STAGE == production ]]; then
+    as_app_env "$release" npm run -s ops:indexnow -- --state "$BASE_DIR/indexnow-state.json" || warn "IndexNow submission didn't run; the deploy itself is fine."
+  fi
+
   # 9. Prune: keep the newest releases, always including the live one and the one before it.
   local keep=$KEEP_RELEASES r
   ((keep < 2)) && keep=2
