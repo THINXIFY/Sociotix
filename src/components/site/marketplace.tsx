@@ -136,6 +136,7 @@ export function Marketplace() {
         description: s.description,
         price: formatPrice(s),
         amount: s.price?.amount ?? null,
+        micros: s.price?.micros ?? null,
         unit: s.price?.unit,
         limits: s.limits,
         quote: QUOTED_CATEGORIES.has(s.category),

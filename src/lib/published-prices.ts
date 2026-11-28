@@ -1,5 +1,6 @@
 import * as React from "react";
-import { type Service, type ServiceCategory, SERVICES } from "@/lib/catalog";
+import { type Price, type Service, type ServiceCategory, SERVICES } from "@/lib/catalog";
+import { formatCents, orderTotalCents, usdToMicros } from "@/lib/money";
 
 /*
  * Published prices on the public site and in the order flow.
@@ -13,7 +14,7 @@ import { type Service, type ServiceCategory, SERVICES } from "@/lib/catalog";
  * passes every launch check, and the server and database refuse orders for it until then.
  */
 
-type Published = Record<string, { amount: number; currency: string; unit: string; min: number | null; max: number | null; orderable: boolean }>;
+type Published = Record<string, { amount: number; micros?: number; currency: string; unit: string; min: number | null; max: number | null; orderable: boolean }>;
 
 let version = 0;
 let loading: Promise<void> | null = null;
@@ -28,7 +29,7 @@ export function loadPublishedPrices() {
       for (const s of SERVICES) {
         const p = prices[s.id];
         if (!p) continue;
-        s.price = { amount: p.amount, currency: p.currency, unit: p.unit };
+        s.price = { amount: p.amount, micros: p.micros ?? usdToMicros(p.amount), currency: p.currency, unit: p.unit };
         if (p.min && p.max) s.limits = { min: p.min, max: p.max };
       }
       version++;
@@ -51,8 +52,14 @@ export const QUOTED_CATEGORIES = new Set<ServiceCategory>(["advertising", "promo
 
 export const money = (n: number) => `$${n < 0.1 ? n.toFixed(3).replace(/0$/, "") : n.toFixed(2)}`;
 
-/** A total for `qty` units, rounded UP to the cent (never quotes less than the order would cost). */
-export const estimateTotal = (perThousand: number, qty: number) => `$${(Math.ceil(perThousand * qty * 100 / 1000 - 1e-9) / 100).toFixed(2)}`;
+/** The exact rate behind a price, in micro-dollars. */
+export const priceMicros = (p: Pick<Price, "amount" | "micros">) => p.micros ?? usdToMicros(p.amount);
+
+/**
+ * What `qty` units at a per-1,000 rate cost, as charged: the shared calculation in lib/money (exact, rounded once,
+ * half-up), the same one the server uses when the order is placed.
+ */
+export const quoteTotal = (micros: number, qty: number) => formatCents(orderTotalCents("per1000", micros, qty));
 
 /** Three example quantities that make sense for the price (cheap views in 10Ks), within the order limits. */
 export function sampleQuantities(amount: number, limits: { min: number; max: number } | null) {

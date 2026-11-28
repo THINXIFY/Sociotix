@@ -49,6 +49,8 @@ export type PlatformIconKey =
 
 export interface Price {
   amount: number;
+  /** The exact rate in micro-dollars (USD × 1,000,000) when published from the database; totals use this. */
+  micros?: number;
   currency: string;
   /** e.g. "per 1,000", "per campaign" */
   unit: string;

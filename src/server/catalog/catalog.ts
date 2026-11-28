@@ -3,6 +3,7 @@ import { and, asc, count, eq, ilike, inArray, isNull, or, type SQL, sql } from "
 import { z } from "zod";
 import { modelsFor, priceError, type PricingModel, type ServiceRecord } from "@/lib/admin-services";
 import { CATEGORY_FIELDS, CATEGORY_META, type ServiceCategory } from "@/lib/catalog";
+import { minimumChargeableQuantity } from "@/lib/money";
 import { audit } from "../audit";
 import type { Db, Executor } from "../db/client";
 import { platforms, serviceEligibility, servicePriceVersions, services } from "../db/schema";
@@ -45,7 +46,8 @@ export interface PublicService {
   categoryLabel: string;
   /** "available" only when every purchase requirement is met. */
   status: "available" | "preview";
-  price: { amount: number; unit: string } | null;
+  /** `micros`: the exact rate (USD × 1,000,000) totals are calculated from. */
+  price: { amount: number; micros: number; unit: string } | null;
   limits: { min: number | null; max: number | null } | null;
   /** What an order form asks for (from the service type). */
   fields: { id: string; label: string; kind: string; required: boolean }[];
@@ -112,7 +114,7 @@ export async function listPublicServices(db: Db, raw: CatalogQuery) {
       category,
       categoryLabel: CATEGORY_META[category].label,
       status: v ? "available" : "preview",
-      price: v ? { amount: fromMicros(v.priceMicros), unit: UNIT[v.pricingModel as PricingModel] } : listed ? { amount: fromMicros(Number(listed.price_micros)), unit: UNIT[listed.pricing_model as PricingModel] } : null,
+      price: v ? { amount: fromMicros(v.priceMicros), micros: v.priceMicros, unit: UNIT[v.pricingModel as PricingModel] } : listed ? { amount: fromMicros(Number(listed.price_micros)), micros: Number(listed.price_micros), unit: UNIT[listed.pricing_model as PricingModel] } : null,
       limits: v ? { min: v.minQty, max: v.maxQty } : listed ? { min: listed.min_qty, max: listed.max_qty } : r.minQty || r.maxQty ? { min: r.minQty, max: r.maxQty } : null,
       fields: CATEGORY_FIELDS[category].map((f) => ({ id: f.id, label: f.label, kind: f.kind, required: f.required })),
     };
@@ -135,7 +137,8 @@ async function latestVersions(db: Executor, ids?: string[]) {
   return new Map(rows.rows.map((r) => [r.service_id, r]));
 }
 
-export type PublishedPrice = { amount: number; currency: "USD"; unit: string; min: number | null; max: number | null; orderable: boolean };
+/** `micros` is the exact rate (USD × 1,000,000) every total is calculated from; `amount` is the same rate in dollars for display. */
+export type PublishedPrice = { amount: number; micros: number; currency: "USD"; unit: string; min: number | null; max: number | null; orderable: boolean };
 
 /**
  * Every listed service's published price (its latest price version), for the public site. Customer-safe: no costs.
@@ -149,7 +152,7 @@ export async function publishedPrices(db: Executor): Promise<Record<string, Publ
   const [versions, purchasable] = await Promise.all([latestVersions(db, ids), db.execute<{ service_id: string }>(sql`select service_id from purchasable_services`)]);
   const open = new Set(purchasable.rows.map((r) => r.service_id));
   const out: Record<string, PublishedPrice> = {};
-  for (const [id, v] of versions) out[id] = { amount: fromMicros(Number(v.price_micros)), currency: "USD", unit: UNIT[v.pricing_model as PricingModel], min: v.min_qty, max: v.max_qty, orderable: open.has(id) };
+  for (const [id, v] of versions) out[id] = { amount: fromMicros(Number(v.price_micros)), micros: Number(v.price_micros), currency: "USD", unit: UNIT[v.pricing_model as PricingModel], min: v.min_qty, max: v.max_qty, orderable: open.has(id) };
   return out;
 }
 
@@ -173,7 +176,8 @@ async function loadRecords(db: Executor, ids?: string[]): Promise<AdminServiceRe
       category: s.category as ServiceCategory,
       visible: s.visible,
       pricing: { model, cost: p ? fromMicros(Number(p.cost_micros)) : null, price: p ? fromMicros(Number(p.price_micros)) : null },
-      limits: { min: s.minQty, max: s.maxQty },
+      // A priced service's limits are the ones on its current price version (what orders enforce).
+      limits: p ? { min: p.min_qty, max: p.max_qty } : { min: s.minQty, max: s.maxQty },
       instructions: s.instructions,
       notes: s.internalNotes,
       fulfillment: { type: s.fulfillmentType === "provider" ? "provider" : "manual", providerRef: s.fulfillmentProviderRef, notes: s.fulfillmentNotes },
@@ -234,6 +238,11 @@ function checkRules(r: ServiceInput) {
   if (price !== null && price <= 0) throw fieldError("price", "The selling price must be more than zero.");
   if (cost !== null && price !== null && price < cost) throw fieldError("price", "Selling price can't be below the supplier cost.");
   if (r.limits.min !== null && r.limits.max !== null && r.limits.max < r.limits.min) throw fieldError("max", "Maximum must be at least the minimum.");
+  // The smallest order a customer can place must cost at least 1¢ (a sub-cent total can't be charged).
+  if (price !== null && (r.pricing.model === "per1000" || r.pricing.model === "unit")) {
+    const floor = minimumChargeableQuantity(r.pricing.model, toMicros(price));
+    if ((r.limits.min ?? 1) < floor) throw fieldError("min", `At this price an order of ${(r.limits.min ?? 1).toLocaleString("en-US")} costs less than a cent. Set the minimum to at least ${floor.toLocaleString("en-US")}.`);
+  }
   if (r.fulfillment.type === "provider") {
     const ref = r.fulfillment.providerRef;
     if (SECRET.test(ref)) throw fieldError("providerRef", "Never store API keys or credentials here — use a reference name only.");
@@ -252,6 +261,11 @@ export interface Editor {
 function pricingDiffers(before: AdminServiceRecord | null, r: ServiceInput) {
   const b = before?.pricing;
   return !b || b.model !== r.pricing.model || b.cost !== r.pricing.cost || b.price !== r.pricing.price;
+}
+
+/** Orders enforce the limits on the price version, so new limits on a priced service need a new version too. */
+function limitsDiffer(before: AdminServiceRecord, r: ServiceInput) {
+  return before.limits.min !== r.limits.min || before.limits.max !== r.limits.max;
 }
 
 async function writePriceVersion(tx: Executor, id: string, r: ServiceInput, userId: string) {
@@ -322,7 +336,9 @@ export async function updateService(db: Db, editor: Editor, id: string, raw: unk
       .returning({ id: services.id });
     if (!updated.length) throw new AppError("CONFLICT", "Someone else changed this service. Reload to see the latest version, then try again.");
 
-    const priced = priceChanged ? await writePriceVersion(tx, id, r, editor.userId) : false;
+    // A limits-only change keeps the same price but still needs a new version: orders read limits from it.
+    const limitsChanged = !priceChanged && r.pricing.price !== null && limitsDiffer(before, r);
+    const priced = priceChanged || limitsChanged ? await writePriceVersion(tx, id, r, editor.userId) : false;
     const gates = await writeGates(tx, id, before, r, editor.userId);
     const c = editor.client ?? {};
     await audit(tx, {

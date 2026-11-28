@@ -6,6 +6,7 @@ import { GET as myOrders, POST as placeOrderRoute } from "@/app/api/account/orde
 import { GET as myOrder } from "@/app/api/account/orders/[ref]/route";
 import { POST as orderAction } from "@/app/api/admin/orders/[ref]/[action]/route";
 import { GET as staffOrders } from "@/app/api/admin/orders/route";
+import { orderTotalCents } from "@/lib/money";
 import { markReauthenticated } from "@/server/auth/sessions";
 import { createDb, type Db } from "@/server/db/client";
 import { journalEntries, orderEvents, orders, platformSettings, serviceEligibility, servicePriceVersions } from "@/server/db/schema";
@@ -28,7 +29,6 @@ import {
   rejectOrder,
   requestOrderInfo,
   startFulfillment,
-  totalCentsFor,
   updateOwnOrderDetails,
 } from "@/server/orders/orders";
 import { requestRefund } from "@/server/payments/adjustments";
@@ -220,12 +220,12 @@ describe("placing orders (isolated database)", () => {
   });
 
   it("pricing maths uses integers with half-up rounding", () => {
-    expect(totalCentsFor("per1000", 2_000_000, 2500)).toBe(500);
-    expect(totalCentsFor("per1000", 1_234_567, 1)).toBe(0);
-    expect(totalCentsFor("per1000", 1_234_567, 1000)).toBe(123);
-    expect(totalCentsFor("per1000", 1_235_000, 1000)).toBe(124); // 123.5 → 124
-    expect(totalCentsFor("unit", 15_000, 3)).toBe(5); // 4.5 → 5
-    expect(totalCentsFor("fixed", 49_990_000, 1)).toBe(4999);
+    expect(orderTotalCents("per1000", 2_000_000, 2500)).toBe(500);
+    expect(orderTotalCents("per1000", 1_234_567, 1)).toBe(0);
+    expect(orderTotalCents("per1000", 1_234_567, 1000)).toBe(123);
+    expect(orderTotalCents("per1000", 1_235_000, 1000)).toBe(124); // 123.5 → 124
+    expect(orderTotalCents("unit", 15_000, 3)).toBe(5); // 4.5 → 5
+    expect(orderTotalCents("fixed", 49_990_000, 1)).toBe(4999);
   });
 });
 

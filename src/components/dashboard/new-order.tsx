@@ -27,7 +27,8 @@ import { PlatformIcon, PlatformTile } from "@/components/brand";
 import { TourHelpButton } from "@/components/tour/guided-tour";
 import { CATEGORY_ICONS } from "@/components/site/primitives";
 import { OrderPromise } from "@/components/site/trust";
-import { usePublishedPrices } from "@/lib/published-prices";
+import { formatCents, orderTotalCents } from "@/lib/money";
+import { priceMicros, usePublishedPrices } from "@/lib/published-prices";
 import {
   CATALOG_TOTALS,
   CATEGORY_DELIVERY,
@@ -132,16 +133,19 @@ const formErrors = (service: Service, values: Values) =>
 /** Catalog prices are in USD, so they follow the display currency like every other amount. */
 const formatPrice = (amount: number, currency: string) => (currency === "USD" ? money(amount) : formatCatalogPrice(amount, currency));
 
-/** Only computes totals when a real pricing rule exists. Never estimates. */
+/**
+ * Only computes totals when a real pricing rule exists. Never estimates: the total is the shared calculation in
+ * lib/money (exact, rounded once, half-up to the cent), the same one the server charges.
+ */
 function pricing(service: Service | null, values: Values) {
   if (!service?.price) return null;
   const { amount, currency, unit } = service.price;
   const qty = parseNumber(values.quantity ?? "");
-  const total =
-    isQuantityBased(service.category) && unit === "per 1,000" && Number.isInteger(qty) && qty > 0
-      ? (amount * qty) / 1000
+  const cents =
+    isQuantityBased(service.category) && unit === "per 1,000" && Number.isSafeInteger(qty) && qty > 0
+      ? orderTotalCents("per1000", priceMicros(service.price), qty)
       : null;
-  return { unit: `${formatPrice(amount, currency)} ${unit}`, total: total === null ? null : formatPrice(total, currency) };
+  return { unit: `${formatPrice(amount, currency)} ${unit}`, total: cents === null ? null : currency === "USD" ? formatCents(cents) : formatCatalogPrice(cents / 100, currency) };
 }
 
 function displayValue(field: OrderField, raw: string | undefined) {

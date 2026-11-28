@@ -1,4 +1,5 @@
 import "server-only";
+import { orderTotalCents as exactTotal, type PricingModel } from "@/lib/money";
 import { AppError } from "../errors";
 
 /**
@@ -15,20 +16,19 @@ export function assertCents(n: number, label = "amount"): number {
   return n;
 }
 
-/** Half-up division of non-negative bigints. */
-const divRound = (num: bigint, den: bigint) => (num + den / BigInt(2)) / den;
+export type { PricingModel };
 
-export type PricingModel = "per1000" | "unit" | "fixed" | "fee";
-
-/** Order total in cents from a rate in micro-dollars, computed exactly with BigInt. */
+/**
+ * Order total in cents: the shared calculation in lib/money (rounded once, half-up), with server-side errors.
+ * Never rounds a sub-cent total up to 1¢: a 0¢ total is returned as 0 so callers refuse it.
+ */
 export function orderTotalCents(model: PricingModel, priceMicros: number, quantity: number): number {
-  if (!Number.isSafeInteger(priceMicros) || priceMicros <= 0) throw new AppError("VALIDATION_FAILED", "The price isn't valid.");
-  if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new AppError("VALIDATION_FAILED", "The quantity isn't valid.");
-  const micros = BigInt(priceMicros);
-  const q = BigInt(quantity);
-  const totalMicros = model === "per1000" ? divRound(micros * q, BigInt(1000)) : model === "unit" ? micros * q : micros;
-  const cents = Number(divRound(totalMicros, BigInt(10_000)));
-  return assertCents(Math.max(cents, 1), "total");
+  try {
+    return assertCents(exactTotal(model, priceMicros, quantity), "total");
+  } catch (e) {
+    if (e instanceof RangeError) throw new AppError("VALIDATION_FAILED", e.message);
+    throw e;
+  }
 }
 
 export const formatUsd = (cents: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);

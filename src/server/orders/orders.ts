@@ -4,6 +4,7 @@ import { and, asc, count, desc, eq, gt, ilike, inArray, or, type SQL, sql } from
 import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { CATEGORY_FIELDS, CATEGORY_META, type ServiceCategory } from "@/lib/catalog";
+import { minimumChargeableQuantity, orderTotalCents, type PricingModel } from "@/lib/money";
 import { CUSTOMER_CANCELLABLE, type CustomerOrder, OPEN_ORDER_STATUSES, ORDER_STATUS_META, type OrderEventView, type OrderPaymentStatus, type OrderRevenueStatus, type OrderStatus } from "@/lib/orders";
 import { audit } from "../audit";
 import { flushOutbox, type Outbox } from "../email/events";
@@ -61,16 +62,6 @@ export async function checkoutEnabled(db: Executor) {
   return row?.value === true;
 }
 
-/** Half-up rounding of micro-dollars to cents, in integers only (no floating point). */
-export function totalCentsFor(model: string, priceMicros: number, quantity: number): number {
-  const p = BigInt(priceMicros);
-  const q = BigInt(quantity);
-  const divisor = BigInt(model === "per1000" ? 10_000_000 : 10_000); // micros→cents, and per 1,000 units
-  const numerator = model === "fixed" ? p : p * q;
-  const two = BigInt(2);
-  const cents = (numerator * two + divisor) / (two * divisor);
-  return Number(cents);
-}
 
 /* -------------------------------------------------------------------------- */
 /*  Customer: create                                                          */
@@ -169,8 +160,10 @@ export async function createOrder(db: Db, actor: Customer, raw: unknown, idempot
   if (price.maxQty && input.quantity > price.maxQty) throw new AppError("VALIDATION_FAILED", `The maximum is ${price.maxQty.toLocaleString("en-US")}.`, { details: { field: "quantity" } });
   const link = input.link;
   const details = validateDetails(category, link, input.details as Record<string, string | boolean>);
-  const totalCents = totalCentsFor(price.pricingModel, price.priceMicros, input.quantity);
-  if (totalCents < 1) throw new AppError("VALIDATION_FAILED", "This quantity is too small to order.", { details: { field: "quantity" } });
+  // The same calculation the order page and the price pop-up show (lib/money): exact, rounded once, half-up.
+  const model = price.pricingModel as PricingModel;
+  const totalCents = orderTotalCents(model, price.priceMicros, input.quantity);
+  if (totalCents < 1) throw new AppError("VALIDATION_FAILED", `This quantity is too small to order. The smallest order is ${minimumChargeableQuantity(model, price.priceMicros).toLocaleString("en-US")}.`, { details: { field: "quantity" } });
 
   const snapshot = {
     serviceName: svc.s.name,

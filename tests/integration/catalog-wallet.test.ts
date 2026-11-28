@@ -178,7 +178,7 @@ describe("public catalog", () => {
   it("exposes customer-safe fields only; a priced but not-yet-orderable service shows its published price as preview", async () => {
     const owner = await makeStaff(db, "owner");
     const before = (await getAdminService(db, "instagram-followers"))!;
-    await updateService(db, editor(owner.user.id), "instagram-followers", { ...before, pricing: { model: "per1000", cost: 2.1, price: 4.5 }, notes: "secret supplier note" }, before.version);
+    await updateService(db, editor(owner.user.id), "instagram-followers", { ...before, pricing: { model: "per1000", cost: 2.1, price: 4.5 }, limits: { min: 100, max: 100_000 }, notes: "secret supplier note" }, before.version);
     const r = await call(publicCatalog, "/api/catalog/services?q=instagram%20followers");
     const body = (await r.json()) as { items: Record<string, unknown>[] };
     const svc = body.items.find((s) => s.id === "instagram-followers")!;
@@ -224,6 +224,38 @@ describe("admin services & pricing", () => {
     expect(n).toBe(0);
     const actions = (await db.select({ a: auditLog.action }).from(auditLog).where(eq(auditLog.targetId, id))).map((r) => r.a);
     expect(actions).toEqual(expect.arrayContaining(["service.updated", "service.price_versioned"]));
+  });
+
+  it("refuses a minimum order that would cost less than a cent, and says what the minimum must be", async () => {
+    const owner = await makeStaff(db, "owner");
+    const id = "x-video-views";
+    const rec = (await getAdminService(db, id))!;
+    const save = (min: number | null) => codeOf(updateService(db, editor(owner.user.id), id, { ...rec, pricing: { model: "per1000", cost: 0.006, price: 0.04 }, limits: { min, max: 1_000_000 } }, rec.version));
+    expect(await save(100)).toBe("VALIDATION_FAILED:min"); // 100 × $0.04 / 1,000 = $0.004
+    expect(await save(null)).toBe("VALIDATION_FAILED:min"); // no minimum means 1 can be ordered
+    await updateService(db, editor(owner.user.id), id, { ...rec, pricing: { model: "per1000", cost: 0.006, price: 0.04 }, limits: { min: 125, max: 1_000_000 } }, rec.version);
+    // A message that names the floor.
+    const fresh = (await getAdminService(db, id))!;
+    await expect(updateService(db, editor(owner.user.id), id, { ...fresh, limits: { min: 124, max: 1_000_000 } }, fresh.version)).rejects.toThrow(/at least 125/);
+  });
+
+  it("changing only the order limits of a priced service writes a new price version, so orders enforce them", async () => {
+    const owner = await makeStaff(db, "owner");
+    const id = "x-post-views";
+    const rec = (await getAdminService(db, id))!;
+    const priced = await updateService(db, editor(owner.user.id), id, { ...rec, pricing: { model: "per1000", cost: 0.006, price: 0.04 }, limits: { min: 125, max: 1_000_000 } }, rec.version);
+    const before = await db.select().from(servicePriceVersions).where(eq(servicePriceVersions.serviceId, id));
+    const raised = await updateService(db, editor(owner.user.id), id, { ...priced, limits: { min: 1_000, max: 1_000_000 } }, priced.version);
+    expect(raised.limits).toEqual({ min: 1_000, max: 1_000_000 });
+    expect(raised.pricing.price).toBe(0.04); // price unchanged
+    const after = await db.select().from(servicePriceVersions).where(eq(servicePriceVersions.serviceId, id));
+    expect(after).toHaveLength(before.length + 1); // the earlier versions are kept as they were
+    expect(after.at(-1)).toMatchObject({ priceMicros: 40_000, minQty: 1_000, maxQty: 1_000_000 });
+    const prices = (await (await call(publishedPricesGet, "/api/catalog/prices")).json()) as { prices: Record<string, Record<string, unknown>> };
+    expect(prices.prices[id]).toMatchObject({ amount: 0.04, micros: 40_000, min: 1_000 });
+    // Saving with no change writes nothing new.
+    await updateService(db, editor(owner.user.id), id, { ...raised }, raised.version);
+    expect(await db.select().from(servicePriceVersions).where(eq(servicePriceVersions.serviceId, id))).toHaveLength(after.length);
   });
 
   it("recording review gates stores who and when, but never makes a service purchasable on its own", async () => {
