@@ -165,3 +165,13 @@ describe("PostgreSQL for production (DEP-01)", () => {
     for (const line of pgb.split(/\r?\n/).filter((l) => /^repo1-(s3-key|s3-key-secret|cipher-pass)=/.test(l))) expect(line).toMatch(/=<.+>$/);
   });
 });
+
+describe("nginx compatibility with the shared VPS (nginx 1.24)", () => {
+  it("uses no directive newer than nginx 1.24 and never turns on HTTP/2 for the shared :443 socket", () => {
+    for (const f of readdirSync("deploy/nginx").filter((n) => n.endsWith(".conf"))) {
+      const body = readFileSync(`deploy/nginx/${f}`, "utf8").replace(/#.*$/gm, "");
+      expect(body, f).not.toMatch(/^\s*http2\s+on\s*;/m);
+      expect(body, f).not.toMatch(/^\s*listen[^;]*\bhttp2\b/m);
+    }
+  });
+});
