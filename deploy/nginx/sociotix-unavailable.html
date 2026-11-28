@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Sociotix - back shortly</title>
+<!--
+  Served by nginx (sociotix.conf, error_page) when the app on the loopback port is not answering: before the first
+  deploy, or for a few seconds while a release restarts. Self-contained on purpose: no app assets are reachable then.
+  The response status is 503 with Retry-After, so search engines retry instead of indexing this page.
+-->
+<style>
+  :root { --bg: #f8f9fc; --fg: #202127; --muted: #5d5f6b; --primary: #7047eb; --card: #ffffff; --line: #e6e7ee; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0e0f13; --fg: #f1f2f6; --muted: #a2a4b1; --primary: #9277f4; --card: #16171d; --line: #262833; }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; align-items: center; justify-content: center; padding: 24px 16px;
+    background: var(--bg); color: var(--fg);
+    font: 16px/1.6 Inter, Manrope, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main {
+    width: 100%; max-width: 440px; padding: 40px 32px; text-align: center;
+    background: var(--card); border: 1px solid var(--line); border-radius: 20px;
+  }
+  .mark { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; font-size: 24px; letter-spacing: -0.02em; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--primary); }
+  h1 { margin: 28px 0 8px; font-size: 22px; line-height: 1.3; }
+  p { margin: 0; color: var(--muted); }
+  a.btn {
+    display: inline-block; margin-top: 28px; padding: 10px 22px; border-radius: 999px;
+    background: var(--primary); color: #fff; font-weight: 600; text-decoration: none;
+  }
+  a.btn:focus-visible { outline: 3px solid var(--fg); outline-offset: 3px; }
+  small { display: block; margin-top: 24px; color: var(--muted); font-size: 13px; }
+  small a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <div class="mark"><span class="dot" aria-hidden="true"></span>Sociotix</div>
+  <h1>We'll be right back</h1>
+  <p>Sociotix is getting ready or briefly updating. Please try again in a few minutes.</p>
+  <a class="btn" href="/">Try again</a>
+  <small>Questions? <a href="mailto:hello@sociotix.com">hello@sociotix.com</a></small>
+</main>
+</body>
+</html>

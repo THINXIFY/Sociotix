@@ -114,6 +114,9 @@ if ((NGINX)); then
     clash=$(grep -rlsE "^[[:space:]]*server_name[^;]*[[:space:]]${n//./\\.}([[:space:];])" /etc/nginx --exclude='sociotix*' || true)
     [[ -z $clash ]] || die "Another nginx config already serves $n: $clash. Resolve that first; nothing was changed in nginx."
   done
+  # The page nginx shows while the app isn't answering (error_page in sociotix.conf). Sociotix's own folder only.
+  install -d -m 755 /usr/local/share/sociotix
+  put "$SRC/deploy/nginx/sociotix-unavailable.html" /usr/local/share/sociotix/sociotix-unavailable.html 644
   avail=/etc/nginx/sites-available enabled=/etc/nginx/sites-enabled
   before=$(mktemp -d)
   mkdir -p "$before/avail" "$before/enabled"

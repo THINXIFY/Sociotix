@@ -5,3 +5,4 @@ deploy/**/*.service text eol=lf
 deploy/**/*.timer text eol=lf
 deploy/*.example text eol=lf
 deploy/sudoers/* text eol=lf
+deploy/nginx/*.html text eol=lf

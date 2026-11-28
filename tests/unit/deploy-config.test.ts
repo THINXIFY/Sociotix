@@ -175,3 +175,31 @@ describe("nginx compatibility with the shared VPS (nginx 1.24)", () => {
     }
   });
 });
+
+describe("page shown while the app is down (DEP-02)", () => {
+  const page = readFileSync("deploy/nginx/sociotix-unavailable.html", "utf8");
+  const installer = readFileSync("deploy/bin/install-sociotix", "utf8");
+
+  it("replaces only nginx's own 502/504 with a 503 page, in staging and production alike", () => {
+    for (const f of ["deploy/nginx/sociotix.conf", "deploy/nginx/sociotix-production.conf"]) {
+      const body = readFileSync(f, "utf8").replace(/#.*$/gm, "");
+      expect(body, f).toMatch(/^\s*error_page 502 504 =503 \/sociotix-unavailable\.html;$/m);
+      expect(body, f).not.toMatch(/proxy_intercept_errors\s+on/);
+      const loc = body.match(/location = \/sociotix-unavailable\.html \{([^}]*)\}/)?.[1] ?? "";
+      expect(loc, f).toMatch(/^\s*internal;$/m);
+      expect(loc, f).toMatch(/^\s*root \/usr\/local\/share\/sociotix;$/m);
+      expect(loc, f).toMatch(/Retry-After/);
+    }
+  });
+
+  it("is installed where nginx looks for it", () => {
+    expect(installer).toContain("put \"$SRC/deploy/nginx/sociotix-unavailable.html\" /usr/local/share/sociotix/sociotix-unavailable.html 644");
+  });
+
+  it("is self-contained (the app's assets are unreachable while it shows) and not indexed", () => {
+    expect(page).toMatch(/<meta name="robots" content="noindex">/);
+    expect(page).not.toMatch(/<(script|link|img)\b/i);
+    expect(page).not.toMatch(/url\(/);
+    for (const m of page.matchAll(/href="([^"]+)"/g)) expect(m[1]).toMatch(/^(\/|mailto:)/);
+  });
+});
