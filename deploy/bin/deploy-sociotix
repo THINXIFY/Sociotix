@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# deploy-sociotix: build and release a commit of Sociotix on this server (DEP-01).
+#
+#   sudo deploy-sociotix              deploy the latest commit on the configured branch (main)
+#   sudo deploy-sociotix <sha>        deploy a specific commit (must already be on that branch)
+#   sudo deploy-sociotix --force [sha]  rebuild even if that commit is already live
+#   sudo deploy-sociotix --status     show the live release, recent deploys and health
+#
+# Steps, in order. Nothing live changes until step 7; any failure before then leaves the running site untouched.
+#   1. fetch the branch from GitHub and check the commit is on it
+#   2. unpack the commit into a new release folder (releases/<UTC time>-<sha>)
+#   3. install dependencies exactly from package-lock.json (npm ci)
+#   4. preflight: env file valid, postponed integrations and launch locks off, checkout closed
+#   5. production build, with the env file loaded (canonical URLs and the sitemap are fixed at build time)
+#   6. back up the database (pg_dump, verified), then apply migrations and reference data (both additive)
+#   7. switch `current` to the new release atomically and restart web + worker
+#   8. health check; if the web doesn't report ok in time, switch back to the previous release automatically
+#   9. record the deploy and remove old releases and backups beyond the configured limits
+set -Eeuo pipefail
+umask 022
+# shellcheck source=sociotix-lib.sh
+source /usr/local/lib/sociotix/lib.sh
+
+usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
+
+status() {
+  local cur
+  cur=$(current_release)
+  echo "Live release: ${cur:-none}"
+  [[ -n $cur && -f $cur/REVISION ]] && echo "Commit:       $(cat "$cur/REVISION")"
+  echo "Services:     web $(systemctl is-active sociotix-web 2>/dev/null || true), worker $(systemctl is-active sociotix-worker 2>/dev/null || true)"
+  if http_ok "http://127.0.0.1:$APP_PORT/api/health" '"status":"ok"'; then echo "Web health:   ok"; else echo "Web health:   NOT OK"; fi
+  if http_ok "http://127.0.0.1:$APP_PORT/api/health/worker" '"worker":"ok"'; then echo "Worker:       ok"; else echo "Worker:       NOT OK"; fi
+  echo "Recent deploys (time, status, commit, release, note):"
+  [[ -f $STATE_FILE ]] && tail -n 8 "$STATE_FILE" | sed 's/^/  /' || echo "  none"
+}
+
+main() {
+  require_root
+  load_conf
+  case ${1:-} in
+    -h | --help) usage ;;
+    --status) status; exit 0 ;;
+    --force) FORCE=1; shift ;;
+  esac
+  acquire_lock
+  install -d -m 750 -o root -g "$APP_USER" "$LOG_DIR"
+  load_env_file
+  [[ $(env_value APP_URL || true) == "https://$DOMAIN" ]] || die "APP_URL in $ENV_FILE must be https://$DOMAIN (the domain in $SOCIOTIX_CONF)."
+
+  # 1. Fetch and pick the commit.
+  [[ -d $REPO_DIR ]] || as_app "$BASE_DIR" git clone --bare --quiet "$REPO_URL" "$REPO_DIR"
+  as_app "$REPO_DIR" git fetch --quiet --prune origin "+refs/heads/$BRANCH:refs/heads/$BRANCH"
+  local ref=${1:-$BRANCH} sha
+  if [[ $ref == "$BRANCH" ]]; then sha=$(as_app "$REPO_DIR" git rev-parse --verify "refs/heads/$BRANCH^{commit}")
+  elif [[ $ref =~ ^[0-9a-f]{7,40}$ ]]; then sha=$(as_app "$REPO_DIR" git rev-parse --verify --quiet "$ref^{commit}") || die "Commit $ref not found."
+  else die "Pass a commit SHA, or nothing for the latest $BRANCH."
+  fi
+  as_app "$REPO_DIR" git merge-base --is-ancestor "$sha" "refs/heads/$BRANCH" || die "Commit ${sha:0:12} is not on $BRANCH; only $BRANCH is deployed."
+  local live
+  live=$(current_release)
+  if [[ -n $live && -f $live/REVISION && $(cat "$live/REVISION") == "$sha" && ${FORCE:-} != 1 ]]; then
+    log "Commit ${sha:0:12} is already live ($(basename "$live")). Nothing to do (--force rebuilds it)."
+    exit 0
+  fi
+  log "Deploying ${sha:0:12} ($(as_app "$REPO_DIR" git log -1 --format=%s "$sha" | cut -c1-80))"
+
+  # 2. New release folder.
+  local release
+  release=$RELEASES_DIR/$(date -u +%Y%m%d%H%M%S)-${sha:0:12}
+  install -d -m 755 -o "$APP_USER" -g "$APP_USER" "$RELEASES_DIR" "$release"
+  trap '[[ $BASH_SUBSHELL -eq 0 ]] && record failed "$sha" "$release" "stopped at: $STEP" && warn "Deploy failed at: $STEP. The live site was not changed unless stated above."' ERR
+  STEP="unpack"
+  as_app "$REPO_DIR" bash -c 'git archive "$1" | tar -x -C "$2"' _ "$sha" "$release"
+  printf '%s\n' "$sha" >"$release/REVISION"
+  chown "$APP_USER:$APP_USER" "$release/REVISION"
+
+  # 3. Dependencies (dev dependencies too: the worker and the database scripts run through tsx).
+  STEP="npm ci"
+  log "Installing dependencies …"
+  as_app "$release" npm ci --no-audit --no-fund --loglevel=error
+
+  # 4. Preflight, before anything is built or the database is touched.
+  STEP="preflight"
+  local lock=()
+  [[ $COMMERCE_LOCK == true ]] && lock=(--commerce-lock)
+  as_app_env "$release" npm run -s ops:preflight -- --db "${lock[@]}"
+
+  # 5. Build with the production env loaded.
+  STEP="build"
+  log "Building …"
+  as_app_env "$release" npm run -s build >"$LOG_DIR/build-${sha:0:12}.log" 2>&1 || { tail -n 40 "$LOG_DIR/build-${sha:0:12}.log" >&2; false; }
+
+  # 6. Back up, then migrate. Migrations are additive, so the release still running keeps working on the new schema.
+  STEP="database backup"
+  local dump
+  dump=$(backup_database "predeploy-${sha:0:12}")
+  log "Backup: $dump"
+  STEP="migrations"
+  as_app_env "$release" npm run -s db:migrate
+  as_app_env "$release" npm run -s db:seed -- --deployed
+
+  # 7. Switch and restart.
+  STEP="switch"
+  local previous
+  previous=$(current_release)
+  switch_release "$release"
+  restart_services
+  log "Switched to $(basename "$release"); waiting for health …"
+
+  # 8. Health. Roll back automatically if the web never reports ok.
+  STEP="health check"
+  if ! wait_web_healthy "$HEALTH_TIMEOUT"; then
+    trap - ERR
+    if [[ -n $previous && -d $previous ]]; then
+      warn "Health check failed. Switching back to $(basename "$previous") …"
+      switch_release "$previous"
+      restart_services
+      if wait_web_healthy "$HEALTH_TIMEOUT"; then warn "Previous release restored and healthy."; else warn "Previous release is NOT healthy either: check journalctl -u sociotix-web."; fi
+      record rolled-back "$sha" "$release" "health check failed; restored $(basename "$previous")"
+    else
+      record failed "$sha" "$release" "health check failed (first release, nothing to roll back to)"
+    fi
+    die "Release ${sha:0:12} did not become healthy. Logs: journalctl -u sociotix-web -n 100"
+  fi
+  trap - ERR
+  if wait_worker_healthy 150; then log "Web and worker healthy."; else warn "Web is healthy, but the worker hasn't reported ok within 150 s: journalctl -u sociotix-worker -n 100"; fi
+  if ! curl -fsS -m 10 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/health" >/dev/null 2>&1; then warn "https://$DOMAIN/api/health is not reachable through nginx from this server (TLS or nginx config?)."; fi
+  record ok "$sha" "$release" "backup $(basename "$dump")"
+  systemctl enable --quiet --now sociotix-backup.timer sociotix-healthcheck.timer
+
+  # 9. Prune: keep the newest releases, always including the live one and the one before it.
+  local keep=$KEEP_RELEASES r
+  ((keep < 2)) && keep=2
+  while IFS= read -r r; do
+    [[ $r == "$release" || $r == "$previous" ]] && continue
+    rm -rf -- "$r"
+  done < <(find "$RELEASES_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r | tail -n +$((keep + 1)) | sed "s|^|$RELEASES_DIR/|")
+  prune_backups predeploy "$KEEP_PREDEPLOY_BACKUPS"
+  find "$LOG_DIR" -maxdepth 1 -name 'build-*.log' -mtime +30 -delete
+  log "✔ Deployed ${sha:0:12} as $(basename "$release")."
+}
+
+main "$@"

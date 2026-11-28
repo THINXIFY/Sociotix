@@ -58,6 +58,11 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # The server commands (deploy-sociotix, rollback-sociotix …) only run on the VPS, so check them here on Linux.
+      - name: Shell scripts (shellcheck)
+        run: shellcheck -x -s bash -S warning *
+        working-directory: deploy/bin
+
       - name: Tests (unit + integration on the throwaway PostgreSQL service)
         run: npm test
         env:

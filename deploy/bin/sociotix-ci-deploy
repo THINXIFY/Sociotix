@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# sociotix-ci-deploy: the ONLY command the GitHub Actions deploy key can run (DEP-01).
+# Installed as the forced command for that key in /home/sociotix-deploy/.ssh/authorized_keys:
+#   command="/usr/local/bin/sociotix-ci-deploy",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAA… github-actions
+# It accepts exactly "deploy <40-character commit SHA>" and runs deploy-sociotix for it through sudo, which is
+# allowed for this one program only (deploy/sudoers/sociotix-deploy). Anything else is refused.
+set -Eeuo pipefail
+cmd=${SSH_ORIGINAL_COMMAND:-}
+if [[ $cmd =~ ^deploy\ ([0-9a-f]{40})$ ]]; then
+  exec sudo -n /usr/local/bin/deploy-sociotix "${BASH_REMATCH[1]}"
+fi
+if [[ $cmd == status ]]; then
+  exec sudo -n /usr/local/bin/deploy-sociotix --status
+fi
+echo "Refused: this key may only run 'deploy <commit sha>' or 'status'." >&2
+exit 64

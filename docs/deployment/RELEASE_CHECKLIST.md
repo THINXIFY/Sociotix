@@ -11,7 +11,7 @@ Tick every line on staging first, then again on production. Record the commit an
 **Build and tests**
 - [ ] CI is green on the exact commit: typecheck, lint, unit and integration tests, production build.
 - [ ] The tag `vX.Y.Z-rc.N` points at that commit (§2).
-- [ ] `npm ci` (with dev dependencies; the worker and scripts use `tsx`) and `npm run build` succeed on the host, with the env file loaded first (`set -a; . /etc/sociotix/sociotix.env; set +a`). Verify: the homepage source has `<link rel="canonical" href="https://sociotix.com"/>` (staging: `https://staging.sociotix.com`), not `localhost`.
+- [ ] `sudo deploy-sociotix <sha>` succeeds on the host (`npm ci` with dev dependencies, preflight, and the build with the env file loaded; see `PRODUCTION_DEPLOYMENT.md`). Verify: the homepage source has `<link rel="canonical" href="https://sociotix.com"/>` (staging: `https://staging.sociotix.com`), not `localhost`.
 
 **Environment and secrets**
 - [ ] `/etc/sociotix/sociotix.env` is filled from `deploy/staging.env.example` (production: `APP_ENV=production`),
@@ -85,14 +85,12 @@ Tick every line on staging first, then again on production. Record the commit an
 
 ## 3. Deploy and rollback
 
-**Deploy:**
-1. Build `releases/<tag>` with the env file loaded (`APP_URL` is fixed into canonical URLs at build time).
-2. If the release has a migration: take a snapshot, then run `npm run db:migrate`.
-3. `ln -sfn releases/<tag> current && systemctl restart sociotix-web sociotix-worker`.
-4. Health checks and smoke test. Watch for 15 minutes.
+**Deploy:** `sudo deploy-sociotix <sha>` on the server, or approve the GitHub Actions "Deploy" run
+(`PRODUCTION_DEPLOYMENT.md` §4–5). It builds with the env file loaded, backs up, migrates, switches, health-checks,
+and rolls back by itself if the new release is unhealthy. Then smoke test and watch for 15 minutes.
 
 **Roll back when:** health is failing, errors spike, or a core workflow is broken, and a fix isn't ready in 30 minutes.
-1. `ln -sfn releases/<previous tag> current && systemctl restart sociotix-web sociotix-worker`.
+1. `sudo rollback-sociotix` (the previous healthy release) or `sudo rollback-sociotix <release>` (`--list` shows them).
 2. Migrations are additive, so the previous release runs on the new schema. Don't roll back the schema as a first step.
 3. Schema rollback only if the migration itself is the problem: take a snapshot, then apply
    `drizzle/rollback/NNNN_*.down.sql` in reverse order. Note what each one drops (`0024` drops marketing plans,

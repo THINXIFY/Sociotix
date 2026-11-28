@@ -25,10 +25,12 @@ ok, `1` on a warning only, or `2` on any failure. Thresholds live in `scripts/op
 `tests/unit/ops-monitor.test.ts`).
 
 ```
-# Every 5 minutes from the host (cron or a systemd timer), with the same env file:
-set -a; . /etc/sociotix/sociotix.env; set +a
-cd /srv/sociotix/current && npm run -s ops:check -- --storage-limit-mb <plan limit> | logger -t sociotix-monitor
+# Every 5 minutes from the host. Production installs this as sociotix-healthcheck.timer (PRODUCTION_DEPLOYMENT.md §7):
+sudo sociotix-run npm run -s ops:check -- --storage-limit-mb <plan limit> | logger -t sociotix-monitor
 ```
+
+Don't load the env file with `set -a; . /etc/sociotix/sociotix.env`. A value like `EMAIL_FROM=Sociotix <…>` breaks
+the shell. `sociotix-run` parses it safely.
 
 Alert on `"level":"fail"` lines (or a non-zero exit) through the host's log alerting. Prefer a read-only database
 role for `DATABASE_URL` here when the provider supports it. The probe is a backstop: external uptime checks from

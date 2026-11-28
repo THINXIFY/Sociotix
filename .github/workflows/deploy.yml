@@ -1,0 +1,88 @@
+# Sociotix production deploy (DEP-01). Off until the owner sets the repository variable DEPLOY_ENABLED=true.
+#
+# - Runs after CI succeeds on a push to main, or by hand (Actions → Deploy → Run workflow).
+# - Every run waits for MANUAL APPROVAL: the job uses the "production" environment, which must have
+#   "Required reviewers" set (Settings → Environments → production) BEFORE DEPLOY_ENABLED is turned on.
+# - It deploys only a commit whose CI run passed, over SSH to a key that can run nothing but
+#   `deploy <sha>` on the server (deploy/bin/sociotix-ci-deploy). The server checks the commit is on main,
+#   backs up, migrates, switches and health-checks; it rolls back by itself if the new release is unhealthy.
+#
+# Configuration (Settings → Secrets and variables → Actions, and the production environment):
+#   variables: DEPLOY_ENABLED=true, DEPLOY_HOST=<server IP>, DEPLOY_USER=sociotix-deploy
+#   environment secrets: DEPLOY_SSH_KEY (private key), DEPLOY_KNOWN_HOSTS (output of ssh-keyscan, verified)
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Full commit SHA on main to deploy (empty = latest main)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+# One deploy at a time; a newer request waits instead of cancelling one in progress.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      vars.DEPLOY_ENABLED == 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: production
+      url: https://sociotix.com
+    steps:
+      - name: Choose the commit and confirm CI passed for it
+        id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = workflow_run ]; then sha=$RUN_SHA
+          elif [ -n "$INPUT_SHA" ]; then sha=$INPUT_SHA
+          else sha=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          fi
+          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then echo "::error::Not a full commit SHA."; exit 1; fi
+          passed=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$sha&status=success&per_page=1" --jq '.total_count')
+          if [ "$passed" -lt 1 ]; then echo "::error::CI has not passed for $sha."; exit 1; fi
+          echo "sha=$sha" >>"$GITHUB_OUTPUT"
+          echo "Deploying $sha"
+
+      - name: Deploy over SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ vars.DEPLOY_HOST }}
+          USER: ${{ vars.DEPLOY_USER }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SSH_KEY" ] || [ -z "$KNOWN_HOSTS" ] || [ -z "$HOST" ] || [ -z "$USER" ]; then
+            echo "::error::DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS, DEPLOY_HOST and DEPLOY_USER must all be set."; exit 1
+          fi
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" >~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" >~/.ssh/known_hosts && chmod 644 ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            -o ServerAliveInterval=30 "$USER@$HOST" "deploy $SHA"
+
+      - name: Remove the key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

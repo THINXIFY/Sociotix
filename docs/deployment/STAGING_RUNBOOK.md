@@ -108,14 +108,15 @@ Health responses reveal only a one-word status per check. Don't expose logs or `
    2. Set the three SEC-02 values from the topology table.
    3. Verify a forged header is ignored: after five or more wrong sign-ins sent with
       `-H 'X-Forwarded-For: 1.2.3.4'` and different forged values, you still hit "Too many attempts".
-5. **Apply migrations and seed data.** Install the release:
-   `git clone`/fetch the tag into `/srv/sociotix/releases/<sha>`, then `npm ci` (not `--omit=dev`: the worker and
-   scripts use `tsx`), then `set -a; . /etc/sociotix/sociotix.env; set +a; npm run build` (the build **must** see the env file: canonical URLs, Open Graph URLs and the sitemap are fixed at build time from `APP_URL`), and point the `current` link at it. Then:
-   ```
-   set -a; . /etc/sociotix/sociotix.env; set +a
-   npm run db:migrate && npm run db:seed -- --deployed
-   ```
-   Confirm `select count(*) from drizzle.__drizzle_migrations;` returns 25.
+5. **Apply migrations and seed data.** Use the same commands as production (`PRODUCTION_DEPLOYMENT.md`), with
+   `STAGE=preview` and `DOMAIN=staging.sociotix.com` in `/etc/sociotix/deploy.conf` and the staging env file.
+   `sudo deploy-sociotix` fetches, runs `npm ci` (with dev dependencies, because the worker and scripts use `tsx`),
+   runs the preflight, builds with the env file loaded (canonical URLs, Open Graph URLs and the sitemap are fixed at
+   build time from `APP_URL`), backs up, runs `db:migrate` and `db:seed -- --deployed`, switches `current` and
+   health-checks. Don't load the env file with `set -a; . file`: `EMAIL_FROM=… <…>` breaks the shell. Use
+   `sudo sociotix-run <command>` for one-off scripts.
+   Confirm `select count(*) from drizzle.__drizzle_migrations;` equals the number of entries in
+   `drizzle/meta/_journal.json` (28 as of DEP-01).
 6. **Bootstrap the owner with MFA.** Run `npm run auth:bootstrap-owner -- --email <owner> --name "<name>"`, open the
    emailed link, set a password and enrol MFA. Store the recovery codes offline.
 7. **Start web and worker.**

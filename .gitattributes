@@ -1,0 +1,7 @@
+# Server scripts and configs run on Linux: always LF, whatever the checkout platform.
+deploy/bin/* text eol=lf
+deploy/**/*.conf text eol=lf
+deploy/**/*.service text eol=lf
+deploy/**/*.timer text eol=lf
+deploy/*.example text eol=lf
+deploy/sudoers/* text eol=lf

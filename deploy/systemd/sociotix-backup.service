@@ -1,0 +1,10 @@
+# Daily logical backup of the Sociotix database (DEP-01). Started by sociotix-backup.timer.
+[Unit]
+Description=Sociotix database backup (pg_dump)
+After=postgresql@18-sociotix.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/sociotix-backup
+Nice=10
+IOSchedulingClass=idle

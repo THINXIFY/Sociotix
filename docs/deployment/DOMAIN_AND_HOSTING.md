@@ -77,8 +77,15 @@ Each gives exact records in its dashboard. Copy those; the shapes below show wha
 **Plan.** KVM 2 (2 vCPU, 8 GB RAM, NVMe) runs nginx, the web, the worker and PostgreSQL comfortably for a limited
 launch. KVM 1 works for staging alone. Use **Ubuntu 24.04 LTS** without a control panel.
 
-**Separate environments.** Use one VPS for staging now and its own VPS for production, so staging tests never touch
-production data or capacity. They have different secrets, databases, email senders and DNS names.
+**Separate environments.** Staging and production never share secrets, databases, email senders or DNS names.
+Production runs on the existing Hostinger VPS `187.127.97.25`, next to other projects. It is isolated by its own
+system user, PostgreSQL cluster (port 5434), loopback port, Node.js copy, nginx site and systemd units. The
+step-by-step installation, deploy and rollback commands are in **`PRODUCTION_DEPLOYMENT.md`**, which supersedes the
+generic production steps below wherever they differ. A later staging environment needs its own VPS.
+
+**Env file:** never load `/etc/sociotix/sociotix.env` into a shell with `set -a; . file`. Values such as
+`EMAIL_FROM=Sociotix <no-reply@sociotix.com>` are read as shell redirects. Use `sudo sociotix-run <command>`, which
+parses the file the way systemd does.
 
 **Server baseline** (then follow `STAGING_RUNBOOK.md` steps 2–10):
 1. **Access.** SSH keys only (`PasswordAuthentication no`, `PermitRootLogin prohibit-password`), and a sudo user for

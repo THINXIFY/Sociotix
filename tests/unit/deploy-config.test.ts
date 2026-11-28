@@ -86,7 +86,7 @@ describe("domains", () => {
 describe("systemd templates", () => {
   it("web binds loopback only and restarts automatically", () => {
     const web = unit("sociotix-web.service");
-    expect(web).toMatch(/^ExecStart=\S+\/next start --hostname 127\.0\.0\.1 --port 3000$/m);
+    expect(web).toMatch(/^ExecStart=\/opt\/sociotix\/node\/bin\/node \/srv\/sociotix\/current\/node_modules\/next\/dist\/bin\/next start --hostname 127\.0\.0\.1 --port 3000$/m);
     expect(web).toMatch(/^Restart=always$/m);
   });
 
@@ -98,9 +98,70 @@ describe("systemd templates", () => {
     }
   });
 
-  it("worker runs the same command as `npm run worker`", () => {
+  it("worker runs the same command as `npm run worker`, on Sociotix's own Node.js", () => {
     const pkg = JSON.parse(readFileSync("package.json", "utf8")) as { scripts: Record<string, string> };
-    const cmd = /^ExecStart=\S+\/node_modules\/\.bin\/(.+)$/m.exec(unit("sociotix-worker.service"))![1];
-    expect(cmd).toBe(pkg.scripts.worker);
+    const cmd = /^ExecStart=\/opt\/sociotix\/node\/bin\/node \/srv\/sociotix\/current\/node_modules\/tsx\/dist\/cli\.mjs (.+)$/m.exec(unit("sociotix-worker.service"))![1];
+    expect(`tsx ${cmd}`).toBe(pkg.scripts.worker);
+    // The path the unit calls is tsx's real entry point.
+    expect((JSON.parse(readFileSync("node_modules/tsx/package.json", "utf8")) as { bin: string }).bin).toBe("./dist/cli.mjs");
+    expect((JSON.parse(readFileSync("node_modules/next/package.json", "utf8")) as { bin: Record<string, string> }).bin.next).toBe("./dist/bin/next");
+  });
+
+  it("backup and health-check timers run the installed commands", () => {
+    expect(unit("sociotix-backup.service")).toMatch(/^ExecStart=\/usr\/local\/bin\/sociotix-backup$/m);
+    expect(unit("sociotix-backup.timer")).toMatch(/^OnCalendar=\*-\*-\* 02:30:00$/m);
+    expect(unit("sociotix-backup.timer")).toMatch(/^Persistent=true$/m);
+    const hc = unit("sociotix-healthcheck.service");
+    expect(hc).toMatch(/^ExecStart=\/usr\/local\/bin\/sociotix-run npm run -s ops:check$/m);
+    expect(hc).toMatch(/^ExecStart=\/usr\/local\/bin\/sociotix-backup --check$/m);
+    expect(unit("sociotix-healthcheck.timer")).toMatch(/^OnUnitActiveSec=5min$/m);
+    const pkg = JSON.parse(readFileSync("package.json", "utf8")) as { scripts: Record<string, string> };
+    expect(pkg.scripts["ops:check"]).toBeDefined();
+  });
+});
+
+describe("production nginx (DEP-01)", () => {
+  const prod = readFileSync("deploy/nginx/sociotix-production.conf", "utf8");
+  const strip = (t: string) => t.replace(/#.*$/gm, "").replace(/\n\s*\n+/g, "\n").trim();
+
+  it("is the staging config with only the documented production changes", () => {
+    const expected = strip(nginx).replace(/staging\.sociotix\.com/g, "sociotix.com").replace(/^\s*add_header X-Robots-Tag "noindex, nofollow" always;\n/m, "");
+    expect(strip(prod)).toBe(expected);
+  });
+
+  it("serves only sociotix.com, is indexable, and uses the shared certificate", () => {
+    const c = strip(prod);
+    expect(new Set([...c.matchAll(/server_name\s+([^;]+);/g)].map((m) => m[1]))).toEqual(new Set(["sociotix.com"]));
+    expect(c).not.toMatch(/X-Robots-Tag/);
+    expect(c).toMatch(/ssl_certificate\s+\/etc\/letsencrypt\/live\/sociotix\.com\/fullchain\.pem;/);
+    // The www redirect uses the same certificate, so it must cover both names.
+    expect(readFileSync("deploy/nginx/sociotix-www-redirect.conf", "utf8")).toMatch(/\/etc\/letsencrypt\/live\/sociotix\.com\/fullchain\.pem/);
+  });
+
+  it("first-certificate bootstrap answers ACME challenges on port 80 and proxies nothing", () => {
+    const acme = strip(readFileSync("deploy/nginx/sociotix-acme.conf", "utf8"));
+    expect(acme).toMatch(/server_name sociotix\.com www\.sociotix\.com;/);
+    expect(acme).toMatch(/location \/\.well-known\/acme-challenge\/ { root \/var\/www\/certbot; }/);
+    expect(acme).not.toMatch(/listen 443|ssl_certificate|proxy_pass|limit_req_zone|upstream/);
+  });
+});
+
+describe("PostgreSQL for production (DEP-01)", () => {
+  it("uses Sociotix's own cluster on port 5434, localhost only, with password auth for the app role only", () => {
+    const conf = readFileSync("deploy/postgres/sociotix-cluster.conf", "utf8").replace(/#.*$/gm, "");
+    expect(conf).toMatch(/^listen_addresses = 'localhost'$/m);
+    expect(conf).toMatch(/^port = 5434$/m);
+    expect(conf).toMatch(/^password_encryption = scram-sha-256$/m);
+    const hba = readFileSync("deploy/postgres/pg_hba-sociotix.conf", "utf8").replace(/#.*$/gm, "").trim().split(/\r?\n/).map((l) => l.trim().split(/\s+/));
+    expect(hba).toEqual([
+      ["local", "all", "postgres", "peer"],
+      ["host", "sociotix_production", "sociotix_app", "127.0.0.1/32", "scram-sha-256"],
+      ["host", "sociotix_production", "sociotix_app", "::1/128", "scram-sha-256"],
+    ]);
+    const pgb = readFileSync("deploy/postgres/pgbackrest-production.conf", "utf8");
+    expect(pgb).toMatch(/^pg1-path=\/var\/lib\/postgresql\/18\/sociotix$/m);
+    expect(pgb).toMatch(/^pg1-port=5434$/m);
+    expect(pgb).toMatch(/^repo1-cipher-type=aes-256-cbc$/m);
+    for (const line of pgb.split(/\r?\n/).filter((l) => /^repo1-(s3-key|s3-key-secret|cipher-pass)=/.test(l))) expect(line).toMatch(/=<.+>$/);
   });
 });

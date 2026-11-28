@@ -1,0 +1,11 @@
+# Sociotix health probe (DEP-01): npm run ops:check (web, worker, TLS expiry, failed jobs, storage, connections)
+# plus the daily-backup age. Read-only. A failing check fails this unit: see `systemctl list-units --failed` and
+# `journalctl -u sociotix-healthcheck`. Outside alerting still needs an uptime monitor on /api/health.
+[Unit]
+Description=Sociotix health check
+After=sociotix-web.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/sociotix-run npm run -s ops:check
+ExecStart=/usr/local/bin/sociotix-backup --check

@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# rollback-sociotix: switch the live site back to an earlier, already-built release (DEP-01).
+#
+#   sudo rollback-sociotix --list          list releases on this server (newest first)
+#   sudo rollback-sociotix                 go back to the release that was live before the current one
+#   sudo rollback-sociotix <release>       go back to a specific release folder name from --list
+#   add --yes to skip the confirmation prompt (needed when not run from a terminal)
+#
+# Code only: the database is NOT rolled back. Migrations are additive (new tables and columns, never removals),
+# so an older release runs on the newer schema. If a release's data changes must really be undone, restore its
+# pre-deploy backup by hand: docs/deployment/PRODUCTION_DEPLOYMENT.md, "Restore a database backup".
+set -Eeuo pipefail
+umask 022
+# shellcheck source=sociotix-lib.sh
+source /usr/local/lib/sociotix/lib.sh
+
+usage() { sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
+
+list() {
+  local cur r rev
+  cur=$(current_release)
+  find "$RELEASES_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort -r | while IFS= read -r r; do
+    rev=$(cat "$RELEASES_DIR/$r/REVISION" 2>/dev/null || echo "?")
+    local mark="  "
+    [[ $RELEASES_DIR/$r == "$cur" ]] && mark="* "
+    local built=no
+    [[ -f $RELEASES_DIR/$r/.next/BUILD_ID ]] && built=yes
+    printf '%s%s  commit %s  migrations %s  built %s\n' "$mark" "$r" "${rev:0:12}" "$(migration_count "$RELEASES_DIR/$r")" "$built"
+  done
+  echo "(* = live)"
+}
+
+# The newest release recorded as deployed ok that is not the live one and still exists.
+previous_good() {
+  local cur line rel
+  cur=$(basename "$(current_release)")
+  [[ -f $STATE_FILE ]] || return 1
+  while IFS=$'\t' read -r _ status _ rel _; do
+    [[ $status == ok && $rel != "$cur" && -d $RELEASES_DIR/$rel ]] && { printf '%s\n' "$rel"; return 0; }
+  done < <(tac "$STATE_FILE")
+  return 1
+}
+
+main() {
+  require_root
+  load_conf
+  local yes=0 target=""
+  while (($#)); do
+    case $1 in
+      -h | --help) usage ;;
+      --list) list; exit 0 ;;
+      --yes | -y) yes=1 ;;
+      -*) usage ;;
+      *) target=$1 ;;
+    esac
+    shift
+  done
+  acquire_lock
+  local cur
+  cur=$(current_release)
+  [[ -n $cur ]] || die "No live release."
+  if [[ -z $target ]]; then target=$(previous_good) || die "No earlier healthy release on this server. Use --list."; fi
+  [[ $target =~ ^[0-9]{14}-[0-9a-f]{12}$ ]] || die "Release names look like 20261201093000-0123456789ab (see --list)."
+  local dir=$RELEASES_DIR/$target
+  [[ -d $dir && -f $dir/.next/BUILD_ID ]] || die "Release $target is missing or was never built."
+  [[ $dir != "$cur" ]] || die "$target is already live."
+
+  local from_m to_m
+  from_m=$(migration_count "$cur") to_m=$(migration_count "$dir")
+  echo "Live:   $(basename "$cur")  commit $(cut -c1-12 "$cur/REVISION")  migrations $from_m"
+  echo "Target: $target  commit $(cut -c1-12 "$dir/REVISION")  migrations $to_m"
+  if ((to_m < from_m)); then
+    echo "Note: the live release added $((from_m - to_m)) migration(s). They stay applied; they are additive, so the"
+    echo "      target release runs on the newer schema. Its pre-deploy backup is in $BACKUP_DIR if data must be restored."
+  fi
+  if ((yes == 0)); then
+    [[ -t 0 ]] || die "Not a terminal: pass --yes to confirm."
+    read -r -p "Switch the live site to $target? [y/N] " answer
+    [[ $answer == y || $answer == Y ]] || die "Cancelled."
+  fi
+
+  log "Rolling back from $(basename "$cur") to $target …"
+  switch_release "$dir"
+  restart_services
+  if wait_web_healthy "$HEALTH_TIMEOUT"; then
+    record ok "$(cat "$dir/REVISION")" "$dir" "rollback from $(basename "$cur")"
+    wait_worker_healthy 150 || warn "The worker hasn't reported ok within 150 s: journalctl -u sociotix-worker -n 100"
+    log "✔ Live release is now $target."
+  else
+    warn "$target did not become healthy. Switching back to $(basename "$cur") …"
+    switch_release "$cur"
+    restart_services
+    wait_web_healthy "$HEALTH_TIMEOUT" || warn "$(basename "$cur") is not healthy either: journalctl -u sociotix-web -n 100"
+    record failed "$(cat "$dir/REVISION")" "$dir" "rollback target unhealthy; kept $(basename "$cur")"
+    die "Rollback to $target failed; $(basename "$cur") is live again."
+  fi
+}
+
+main "$@"

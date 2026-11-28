@@ -1,0 +1,31 @@
+# Sociotix server settings for deploy-sociotix, rollback-sociotix and install-sociotix (DEP-01).
+# Install as /etc/sociotix/deploy.conf (owner root, mode 0644). NOT secret: no passwords or keys belong here
+# (those live only in /etc/sociotix/sociotix.env). KEY=VALUE lines; this file is parsed, never executed.
+
+# Which nginx template install-sociotix uses: production (sociotix.com + www redirect) or preview (staging).
+STAGE=production
+DOMAIN=sociotix.com
+REPO_URL=https://github.com/THINXIFY/Sociotix.git
+BRANCH=main
+
+# Loopback port for the Next.js web process. Pick one nothing else on this VPS uses (check: ss -ltnp).
+# nginx is the only thing that connects to it; the firewall never opens it.
+APP_PORT=3100
+
+# Sociotix's own Node.js (in /opt/sociotix), so other projects' Node versions are never touched.
+NODE_VERSION=24.21.0
+
+# PostgreSQL client tools matching the server (pg_dump, pg_restore).
+PG_BIN=/usr/lib/postgresql/18/bin
+
+# Retention.
+KEEP_RELEASES=5
+KEEP_PREDEPLOY_BACKUPS=10
+KEEP_DAILY_BACKUPS=14
+
+# Seconds to wait for /api/health after a restart before rolling back automatically.
+HEALTH_TIMEOUT=90
+
+# true = refuse to deploy if public checkout is on or any service is purchasable. Change only after the launch
+# sign-off in docs/deployment/RELEASE_CHECKLIST.md (six launch checks, payments, supplier, refunds).
+COMMERCE_LOCK=true

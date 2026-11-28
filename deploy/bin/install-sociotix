@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# install-sociotix: install or update Sociotix's server commands, systemd units, nginx site and private Node.js
+# from a checkout of the repository (DEP-01). Safe to re-run after any release that changes deploy/.
+#
+#   sudo bash <checkout>/deploy/bin/install-sociotix            everything below
+#   sudo bash <checkout>/deploy/bin/install-sociotix --no-nginx  skip the nginx site
+#
+# It only ever writes Sociotix's own files:
+#   /usr/local/bin/{deploy-sociotix,rollback-sociotix,sociotix-run,sociotix-backup,sociotix-ci-deploy}
+#   /usr/local/lib/sociotix/lib.sh, /etc/systemd/system/sociotix-*.{service,timer}, /opt/sociotix/
+#   /etc/nginx/sites-available/sociotix*.conf (+ links in sites-enabled), /srv/sociotix, /var/{log,backups}/sociotix
+# A file that already exists with different content is copied to <file>.bak-<time> first. It refuses to continue
+# if another nginx site already serves the domain or another program listens on APP_PORT, and it restores the old
+# nginx files if `nginx -t` fails, so other sites on this server keep running.
+set -Eeuo pipefail
+umask 022
+
+SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+[[ -f $SRC/deploy/bin/sociotix-lib.sh && -f $SRC/package.json ]] || { echo "✖ Run this from a Sociotix checkout." >&2; exit 1; }
+# shellcheck source=sociotix-lib.sh
+source "$SRC/deploy/bin/sociotix-lib.sh"
+
+NGINX=1
+for a in "$@"; do
+  case $a in
+    --no-nginx) NGINX=0 ;;
+    *) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
+  esac
+done
+
+require_root
+load_conf
+[[ ${STAGE:-production} == production || ${STAGE:-} == preview ]] || die "STAGE must be production or preview."
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+CHANGED=()
+
+# put <source file or -> <dest> <mode> [owner:group]: install only if different; back up what it replaces.
+put() {
+  local src=$1 dest=$2 mode=$3 own=${4:-root:root} tmp
+  tmp=$(mktemp)
+  if [[ $src == - ]]; then cat >"$tmp"; else cat "$src" >"$tmp"; fi
+  if [[ -f $dest ]] && cmp -s "$tmp" "$dest"; then rm -f "$tmp"; return 0; fi
+  if [[ -e $dest ]]; then cp -a "$dest" "$dest.bak-$STAMP"; echo "  backed up $dest -> $dest.bak-$STAMP"; fi
+  install -m "$mode" -o "${own%%:*}" -g "${own##*:}" "$tmp" "$dest"
+  rm -f "$tmp"
+  CHANGED+=("$dest")
+  echo "  installed $dest"
+}
+
+echo "== Accounts and folders"
+if ! id -u "$APP_USER" >/dev/null 2>&1; then
+  useradd --system --home-dir "$BASE_DIR" --shell /usr/sbin/nologin --user-group "$APP_USER"
+  echo "  created system user $APP_USER"
+fi
+install -d -m 755 -o "$APP_USER" -g "$APP_USER" "$BASE_DIR" "$BASE_DIR/releases"
+install -d -m 700 -o "$APP_USER" -g "$APP_USER" "$BASE_DIR/import" "$BASE_DIR/.npm"
+install -d -m 750 -o root -g "$APP_USER" /etc/sociotix "$LOG_DIR"
+install -d -m 700 -o root -g root "$BACKUP_DIR"
+install -d -m 755 /usr/local/lib/sociotix /opt/sociotix
+# The ACME webroot may already be used by other sites' certificates: create it if missing, never change it.
+[[ -d /var/www/certbot ]] || install -d -m 755 /var/www/certbot
+
+echo "== Node.js $NODE_VERSION (private to Sociotix)"
+[[ $NODE_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "NODE_VERSION must look like 24.21.0."
+case $(uname -m) in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; *) die "Unsupported CPU $(uname -m)." ;; esac
+node_name=node-v$NODE_VERSION-linux-$arch
+if [[ $("$NODE_DIR/bin/node" --version 2>/dev/null || true) != "v$NODE_VERSION" ]]; then
+  if [[ ! -x /opt/sociotix/$node_name/bin/node ]]; then
+    work=$(mktemp -d)
+    curl -fsSL -o "$work/$node_name.tar.xz" "https://nodejs.org/dist/v$NODE_VERSION/$node_name.tar.xz"
+    curl -fsSL -o "$work/SHASUMS256.txt" "https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt"
+    (cd "$work" && grep " $node_name.tar.xz\$" SHASUMS256.txt | sha256sum -c --quiet -) || die "Node.js download failed its checksum."
+    tar -xJf "$work/$node_name.tar.xz" -C /opt/sociotix
+    chown -R root:root "/opt/sociotix/$node_name"
+    rm -rf "$work"
+  fi
+  ln -sfn "/opt/sociotix/$node_name" "$NODE_DIR"
+  echo "  $NODE_DIR -> $node_name"
+fi
+echo "  $("$NODE_DIR/bin/node" --version), npm $("$NODE_DIR/bin/npm" --version)"
+
+echo "== Commands"
+put "$SRC/deploy/bin/sociotix-lib.sh" /usr/local/lib/sociotix/lib.sh 644
+for c in deploy-sociotix rollback-sociotix sociotix-run sociotix-backup sociotix-ci-deploy; do
+  put "$SRC/deploy/bin/$c" "/usr/local/bin/$c" 755
+done
+
+echo "== Port $APP_PORT"
+if ss -ltnH "( sport = :$APP_PORT )" | grep -q . && ! systemctl is-active --quiet sociotix-web; then
+  die "Something else already listens on port $APP_PORT (ss -ltnp 'sport = :$APP_PORT'). Choose another APP_PORT in $SOCIOTIX_CONF."
+fi
+echo "  free (or used by sociotix-web)"
+
+echo "== systemd units"
+sed "s/--port 3000\$/--port $APP_PORT/" "$SRC/deploy/systemd/sociotix-web.service" | put - /etc/systemd/system/sociotix-web.service 644
+for u in sociotix-worker.service sociotix-backup.service sociotix-backup.timer sociotix-healthcheck.service sociotix-healthcheck.timer; do
+  put "$SRC/deploy/systemd/$u" "/etc/systemd/system/$u" 644
+done
+systemctl daemon-reload
+# Services and timers are switched on by the first successful deploy-sociotix (nothing to run before that).
+if [[ -L $CURRENT_LINK ]]; then systemctl enable --quiet --now sociotix-backup.timer sociotix-healthcheck.timer; fi
+if [[ -L $CURRENT_LINK ]] && printf '%s\n' "${CHANGED[@]}" | grep -q '^/etc/systemd/system/sociotix-\(web\|worker\)'; then
+  systemctl restart sociotix-web sociotix-worker
+  echo "  restarted web and worker (unit files changed)"
+fi
+
+if ((NGINX)); then
+  echo "== nginx"
+  command -v nginx >/dev/null || die "nginx is not installed (apt-get install nginx)."
+  [[ -d /etc/nginx/sites-available && -d /etc/nginx/sites-enabled ]] || die "This nginx has no sites-available/sites-enabled layout; install the files from deploy/nginx by hand."
+  names="$DOMAIN"
+  [[ $STAGE == production ]] && names="$DOMAIN www.$DOMAIN"
+  for n in $names; do
+    clash=$(grep -rlsE "^[[:space:]]*server_name[^;]*[[:space:]]${n//./\\.}([[:space:];])" /etc/nginx --exclude='sociotix*' || true)
+    [[ -z $clash ]] || die "Another nginx config already serves $n: $clash. Resolve that first; nothing was changed in nginx."
+  done
+  avail=/etc/nginx/sites-available enabled=/etc/nginx/sites-enabled
+  before=$(mktemp -d)
+  mkdir -p "$before/avail" "$before/enabled"
+  cp -a "$avail"/sociotix*.conf "$before/avail/" 2>/dev/null || true
+  cp -a "$enabled"/sociotix*.conf "$before/enabled/" 2>/dev/null || true
+  if [[ -f /etc/letsencrypt/live/$DOMAIN/fullchain.pem ]]; then
+    if [[ $STAGE == production ]]; then
+      sed "s/server 127\.0\.0\.1:3000;/server 127.0.0.1:$APP_PORT;/" "$SRC/deploy/nginx/sociotix-production.conf" | put - "$avail/sociotix.conf" 644
+      put "$SRC/deploy/nginx/sociotix-www-redirect.conf" "$avail/sociotix-www-redirect.conf" 644
+      ln -sfn "$avail/sociotix-www-redirect.conf" "$enabled/sociotix-www-redirect.conf"
+    else
+      sed "s/server 127\.0\.0\.1:3000;/server 127.0.0.1:$APP_PORT;/" "$SRC/deploy/nginx/sociotix.conf" | put - "$avail/sociotix.conf" 644
+    fi
+    tls=1
+  else
+    put "$SRC/deploy/nginx/sociotix-acme.conf" "$avail/sociotix.conf" 644
+    rm -f "$enabled/sociotix-www-redirect.conf"
+    tls=0
+  fi
+  ln -sfn "$avail/sociotix.conf" "$enabled/sociotix.conf"
+  if nginx -t 2>/tmp/sociotix-nginx-test.log; then
+    systemctl reload nginx
+    echo "  nginx config valid and reloaded"
+  else
+    cat /tmp/sociotix-nginx-test.log >&2
+    rm -f "$avail"/sociotix*.conf "$enabled"/sociotix*.conf
+    cp -a "$before/avail/." "$avail/"
+    cp -a "$before/enabled/." "$enabled/"
+    nginx -t >/dev/null 2>&1 && systemctl reload nginx
+    die "nginx -t failed with the Sociotix site; the previous nginx files were restored and nginx was not changed."
+  fi
+  rm -rf "$before"
+  if ((tls == 0)); then
+    echo "  No certificate yet: installed the port-80 challenge site only. Next:"
+    echo "    certbot certonly --webroot -w /var/www/certbot $(for n in $names; do printf -- '-d %s ' "$n"; done)--deploy-hook 'systemctl reload nginx'"
+    echo "    then run this installer again to switch on HTTPS."
+  fi
+fi
+
+echo "== Done"
+[[ -f $ENV_FILE ]] || echo "  Next: create $ENV_FILE from deploy/production.env.example (root:$APP_USER, mode 640)."
+[[ -L $CURRENT_LINK ]] || echo "  Next: sudo deploy-sociotix"

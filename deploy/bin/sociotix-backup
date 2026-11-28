@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# sociotix-backup: logical backup of the Sociotix database (DEP-01). Run daily by sociotix-backup.timer.
+#
+#   sudo sociotix-backup            take a backup now (pg_dump custom format, verified), keep KEEP_DAILY_BACKUPS
+#   sudo sociotix-backup --check    exit 1 if the newest backup is older than 26 hours (for monitoring)
+#
+# These files sit on the VPS disk, so they protect against mistakes (a bad migration, deleted rows), not against
+# losing the server. Off-site, encrypted, point-in-time backups come from pgBackRest
+# (deploy/postgres/pgbackrest-production.conf); copying these dumps off-site as well is recommended.
+set -Eeuo pipefail
+# shellcheck source=sociotix-lib.sh
+source /usr/local/lib/sociotix/lib.sh
+
+require_root
+load_conf
+if [[ ${1:-} == --check ]]; then
+  newest=$(find "$BACKUP_DIR" -maxdepth 1 -name 'daily-*.dump' -mmin -1560 -print -quit 2>/dev/null || true)
+  [[ -n $newest ]] && { echo "ok: $(basename "$newest")"; exit 0; }
+  echo "fail: no daily backup in the last 26 hours" >&2
+  exit 1
+fi
+load_env_file
+out=$(backup_database daily)
+prune_backups daily "$KEEP_DAILY_BACKUPS"
+echo "✔ $(basename "$out") ($(du -h "$out" | cut -f1)); keeping the newest $KEEP_DAILY_BACKUPS daily backups."

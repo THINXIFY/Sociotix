@@ -1,0 +1,3 @@
+# GitHub Actions deploy user (DEP-01). Install with: visudo -cf <file> && install -m 0440 <file> /etc/sudoers.d/sociotix-deploy
+# The deploy key can only run sociotix-ci-deploy (forced command), which can only call this one program.
+sociotix-deploy ALL=(root) NOPASSWD: /usr/local/bin/deploy-sociotix

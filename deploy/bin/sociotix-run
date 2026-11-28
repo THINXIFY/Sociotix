@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# sociotix-run: run a command in the live release as the sociotix user, with the production env file loaded
+# (parsed safely, never printed) and the private Node.js on PATH (DEP-01).
+#
+#   sudo sociotix-run npm run ops:check
+#   sudo sociotix-run npm run auth:bootstrap-owner -- --email owner@example.com --name "Owner Name"
+#   sudo sociotix-run npm run db:import-prices -- --file /srv/sociotix/import/service-prices.json --deployed --dry-run
+#   sudo sociotix-run --release <dir> <command>    run in a specific release folder instead
+set -Eeuo pipefail
+# shellcheck source=sociotix-lib.sh
+source /usr/local/lib/sociotix/lib.sh
+
+require_root
+load_conf
+dir=$CURRENT_LINK
+if [[ ${1:-} == --release ]]; then dir=$2; shift 2; fi
+(($#)) || { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
+[[ -d $dir ]] || die "No release at $dir (deploy first)."
+load_env_file
+as_app_env "$(readlink -f "$dir")" "$@"

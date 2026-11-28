@@ -1,7 +1,9 @@
-# Sociotix web process (OPS-01B template). Listens on 127.0.0.1 only: nginx is the sole public entry point.
+# Sociotix web process (OPS-01B template, DEP-01). Listens on 127.0.0.1 only: nginx is the sole public entry point.
+# install-sociotix sets the port from APP_PORT in /etc/sociotix/deploy.conf (3000 here is the template value).
+# Node.js is Sociotix's own copy in /opt/sociotix/node, so other projects' Node versions are never changed.
 [Unit]
 Description=Sociotix web (Next.js)
-After=network-online.target
+After=network-online.target postgresql@18-sociotix.service
 Wants=network-online.target
 
 [Service]
@@ -11,7 +13,7 @@ Group=sociotix
 WorkingDirectory=/srv/sociotix/current
 # Secrets live here (owner root, group sociotix, mode 0640). Never in the repository.
 EnvironmentFile=/etc/sociotix/sociotix.env
-ExecStart=/srv/sociotix/current/node_modules/.bin/next start --hostname 127.0.0.1 --port 3000
+ExecStart=/opt/sociotix/node/bin/node /srv/sociotix/current/node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3000
 Restart=always
 RestartSec=5
 # Allow in-flight requests to finish on restart.
