@@ -3,11 +3,18 @@ import { AI_TOOL_BY_SLUG } from "./lib/ai/registry";
 import { getArticle } from "./lib/blog";
 import { PREVIEW_PRODUCTS } from "./lib/digital-products";
 import { HELP_ARTICLE_BY_SLUG } from "./lib/help/articles";
+import { servicePlatform } from "./lib/seo/service-pages";
 import { resolvePublicSlug } from "./server/blog/posts";
 import { getDb } from "./server/db/client";
 import { resolvePublicProductSlug } from "./server/digital-products/products";
 import { EnvError, getEnv } from "./server/env";
 import { AppError } from "./server/errors";
+
+/** A section index's own social image (/<section>/opengraph-image): not a slug, so never refused as one. */
+const SECTION_IMAGE = "opengraph-image";
+
+/** Public auth pages that may be indexed (they send their own canonical; still never cached). */
+const INDEXABLE_AUTH = new Set(["/login", "/register"]);
 
 /**
  * Optimistic routing only (Next.js 16 Proxy). It looks at whether a session
@@ -67,12 +74,23 @@ export async function proxy(request: NextRequest) {
   if (pathname.startsWith("/ai-tools/")) {
     // The first segment names the tool; deeper paths (e.g. its opengraph-image) are resolved, or 404'd, by Next itself.
     const slug = pathname.slice("/ai-tools/".length).split("/")[0];
+    // The hub's own social image lives at /ai-tools/opengraph-image (SEO-02: it was refused as an unknown tool).
+    if (slug === SECTION_IMAGE) return NextResponse.next();
     return Object.hasOwn(AI_TOOL_BY_SLUG, slug) ? NextResponse.next() : NextResponse.rewrite(new URL("/__not-found", request.url));
   }
   // Help articles (5G-A): same rule, so an unknown article is a real 404 on its very first request.
   if (pathname.startsWith("/help/")) {
     const slug = pathname.slice("/help/".length).split("/")[0];
+    // The Help Center's own social image lives at /help/opengraph-image (SEO-02: same fix).
+    if (slug === SECTION_IMAGE) return NextResponse.next();
     return Object.hasOwn(HELP_ARTICLE_BY_SLUG, slug) ? NextResponse.next() : NextResponse.rewrite(new URL("/__not-found", request.url));
+  }
+  // Service pages (SEO-02): same rule; deeper paths (a platform's opengraph-image) are resolved by Next itself.
+  if (pathname.startsWith("/services/")) {
+    const slug = pathname.slice("/services/".length).split("/")[0];
+    // The hub's own social image lives at /services/opengraph-image.
+    if (slug === SECTION_IMAGE) return NextResponse.next();
+    return servicePlatform(slug) ? NextResponse.next() : NextResponse.rewrite(new URL("/__not-found", request.url));
   }
   // Blog articles: same rule; file drafts count as unknown wherever they aren't previewable (production).
   if (pathname.startsWith("/blog/")) return blogRoute(request, pathname);
@@ -92,11 +110,12 @@ export async function proxy(request: NextRequest) {
   const res = NextResponse.next();
   // Never let a shared cache store a signed-in page or private API response.
   res.headers.set("Cache-Control", "private, no-store, max-age=0");
-  res.headers.set("X-Robots-Tag", "noindex, nofollow");
+  // Sign-in and sign-up are public, indexable pages (SEO-02); every other path here stays out of search.
+  if (!INDEXABLE_AUTH.has(pathname)) res.headers.set("X-Robots-Tag", "noindex, nofollow");
   res.headers.set("Referrer-Policy", "same-origin");
   return res;
 }
 
 export const config = {
-  matcher: ["/ai-tools/:path+", "/help/:path+", "/blog/:path+", "/digital-products/:path+", "/dashboard/:path*", "/admin/:path*", "/api/account/:path*", "/api/admin/:path*", "/api/social/:path*", "/login", "/register", "/forgot-password", "/reset-password", "/verify-email", "/dev/:path*"],
+  matcher: ["/ai-tools/:path+", "/help/:path+", "/services/:path+", "/blog/:path+", "/digital-products/:path+", "/dashboard/:path*", "/admin/:path*", "/api/account/:path*", "/api/admin/:path*", "/api/social/:path*", "/login", "/register", "/forgot-password", "/reset-password", "/verify-email", "/dev/:path*"],
 };

@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   // Draft terms are never indexed; publishing (src/lib/legal/terms.ts) makes them indexable.
   ...(published ? {} : { robots: { index: false, follow: false } }),
   openGraph: { type: "website", url: TERMS_PATH, siteName: SITE.name, title: TERMS_TITLE, description: TERMS_DESCRIPTION },
-  twitter: { card: "summary", title: TERMS_TITLE, description: TERMS_DESCRIPTION },
+  twitter: { card: "summary_large_image", title: TERMS_TITLE, description: TERMS_DESCRIPTION },
 };
 
 export default function TermsPage() {

@@ -6,7 +6,14 @@ import { AuthHeading, FormSkeleton } from "@/components/auth/frame";
 import { getCustomerSession } from "@/server/auth";
 import { safeNext } from "@/server/auth/cookies";
 
-export const metadata: Metadata = { title: "Sign in · Sociotix" };
+// SEO-02: the sign-in page is public and indexable (people search for it by brand); one canonical URL, so links
+// carrying ?next= never become separate entries. The other auth pages stay noindex (see the (auth) layout).
+export const metadata: Metadata = {
+  title: { absolute: "Log In to Your Sociotix Account" },
+  description: "Log in to Sociotix to order social media services, track every order, manage your wallet and use Sociotix AI tools and the social workspace in one dashboard.",
+  alternates: { canonical: "/login" },
+  robots: { index: true, follow: true },
+};
 
 async function Content({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams;

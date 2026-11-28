@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Manrope, Noto_Sans_Arabic } from "next/font/google";
 import { Providers } from "@/components/providers";
-import { SITE, siteOrigin } from "@/lib/seo/site";
+import { SITE, siteOrigin, siteVerification } from "@/lib/seo/site";
 import "./globals.css";
 
 const inter = Inter({
@@ -41,6 +41,9 @@ export const metadata: Metadata = {
     apple: [{ url: "/apple-touch-icon.png", sizes: "180x180" }],
   },
   twitter: { card: "summary_large_image" },
+  // SEO-02: Search Console and Bing Webmaster Tools meta-tag verification. The codes are public (they're in every
+  // page's HTML), so the Google one for sociotix.com is built in; an env value (read at build time) overrides it.
+  verification: siteVerification(),
 };
 
 export const viewport: Viewport = {

@@ -17,8 +17,9 @@ import { CATALOG_TOTALS } from "@/lib/catalog";
 import { graph, organization, webPage, website } from "@/lib/seo/schema";
 import { SITE } from "@/lib/seo/site";
 
-const TITLE = "Sociotix — Social Media Services for Every Major Platform";
-const DESCRIPTION = `Browse ${CATALOG_TOTALS.services} listed social media services across ${CATALOG_TOTALS.platforms} platforms in one clear catalog — audience, engagement, views and more — with order tracking in one dashboard.`;
+// SEO-02: the homepage owns the category term ("SMM panel"); /services owns the per-platform catalog.
+const TITLE = `Sociotix — SMM Panel & Social Media Services for ${CATALOG_TOTALS.platforms} Platforms`;
+const DESCRIPTION = `An SMM panel for Instagram, TikTok, YouTube and ${CATALOG_TOTALS.platforms - 3} more platforms: ${CATALOG_TOTALS.services} social media services, every order reviewed by a person and tracked in one dashboard.`;
 
 export const metadata: Metadata = {
   title: { absolute: TITLE },

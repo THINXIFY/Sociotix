@@ -45,6 +45,9 @@ describe("sitemap and robots", () => {
     const urls = (await sitemap()).map((e) => e.url);
     expect(urls).toEqual([
       "https://www.example.com/",
+      // SEO-02: the services hub and one page per catalog platform, in catalog order.
+      "https://www.example.com/services",
+      ...["instagram", "facebook", "x", "youtube", "tiktok", "whatsapp", "telegram", "linkedin", "pinterest", "snapchat", "twitch", "discord", "reddit", "music", "website"].map((p) => `https://www.example.com/services/${p}`),
       "https://www.example.com/about",
       "https://www.example.com/media-kit",
       "https://www.example.com/ai-tools",
@@ -62,11 +65,14 @@ describe("sitemap and robots", () => {
       "https://www.example.com/ai-tools/support-assistant",
       "https://www.example.com/social-management",
       "https://www.example.com/pricing",
+      "https://www.example.com/register",
+      "https://www.example.com/login",
       ...["/help", ...HELP_ARTICLES.map((a) => `/help/${a.slug}`)].map((p) => `https://www.example.com${p}`),
       "https://www.example.com/privacy",
       "https://www.example.com/terms",
     ]);
-    expect(urls.join()).not.toMatch(/localhost|dashboard|admin|login|register|api/);
+    // /login and /register are public and indexable (SEO-02); private areas and token pages never appear.
+    expect(urls.join()).not.toMatch(/localhost|dashboard|admin|api|forgot-password|reset-password|verify-email|\/dev\//);
     expect(new Set(urls).size).toBe(urls.length);
   });
 
@@ -76,7 +82,7 @@ describe("sitemap and robots", () => {
     const rule = Array.isArray(r.rules) ? r.rules[0] : r.rules;
     expect(rule).toMatchObject({ userAgent: "*", allow: "/", disallow: ["/dashboard", "/admin", "/api/", "/dev/", "/r/"] });
     expect(r.sitemap).toBe("https://sociotix.com/sitemap.xml");
-    // Sign-in pages stay crawlable so their noindex is seen.
+    // Sign-in pages stay crawlable: /login and /register are indexable, and the other auth pages' noindex must be seen.
     expect(JSON.stringify(rule)).not.toMatch(/login|register/);
   });
 

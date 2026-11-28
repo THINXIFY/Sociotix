@@ -12,7 +12,37 @@ const ORG_ID = () => `${absoluteUrl("/")}#organization`;
 const SITE_ID = () => `${absoluteUrl("/")}#website`;
 
 export function organization(): Thing {
-  return { "@type": "Organization", "@id": ORG_ID(), name: SITE.name, url: absoluteUrl("/"), description: SITE.description, logo: { "@type": "ImageObject", url: absoluteUrl("/icon-512.png"), width: 512, height: 512 } };
+  return {
+    "@type": "Organization",
+    "@id": ORG_ID(),
+    name: SITE.name,
+    url: absoluteUrl("/"),
+    description: SITE.description,
+    slogan: SITE.tagline,
+    email: SITE.contactEmail,
+    logo: { "@type": "ImageObject", "@id": `${absoluteUrl("/")}#logo`, url: absoluteUrl("/icon-512.png"), contentUrl: absoluteUrl("/icon-512.png"), width: 512, height: 512, caption: SITE.name },
+    image: { "@id": `${absoluteUrl("/")}#logo` },
+    // The public contact address shown in the footer, privacy policy and media kit. No phone number exists, so none is listed.
+    contactPoint: { "@type": "ContactPoint", contactType: "customer support", email: SITE.contactEmail, availableLanguage: ["English"] },
+  };
+}
+
+/**
+ * A catalog service family on a /services/<platform> page (SEO-02). Deliberately no `offers`: listing a price as an
+ * Offer would imply it can be bought, and ordering opens per service only after its launch checks. No ratings either.
+ */
+export function service({ path, name, description, serviceType, platform }: { path: string; name: string; description: string; serviceType: string; platform: string }): Thing {
+  return {
+    "@type": "Service",
+    "@id": `${absoluteUrl(path)}#service`,
+    name,
+    description,
+    serviceType,
+    url: absoluteUrl(path),
+    provider: { "@id": ORG_ID() },
+    areaServed: { "@type": "Place", name: "Worldwide" },
+    audience: { "@type": "Audience", audienceType: `${platform} creators, brands and businesses` },
+  };
 }
 
 export function website(): Thing {

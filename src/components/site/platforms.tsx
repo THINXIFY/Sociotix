@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { motion } from "motion/react";
 import { ArrowRight, LayoutGrid, Plus } from "lucide-react";
+import { servicePagePath } from "@/lib/seo/service-pages";
 import { PlatformTile } from "@/components/brand";
 import { useCatalogFilters, usePreview } from "@/components/providers";
 import { CATEGORY_ICONS, Section, SectionHeading } from "@/components/site/primitives";
@@ -109,7 +111,7 @@ export function Platforms() {
                   ) : null}
                 </ul>
 
-                <div className="mt-auto pt-4 sm:pt-5">
+                <div className="mt-auto flex items-center justify-between gap-3 pt-4 sm:pt-5">
                   <button
                     type="button"
                     onClick={() => explore({ platform: p.id })}
@@ -119,6 +121,14 @@ export function Platforms() {
                     Explore
                     <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden />
                   </button>
+                  {/* SEO-02: a crawlable link to the platform's own page; sits above the card's click overlay. */}
+                  <Link
+                    href={servicePagePath(p.id)}
+                    className="relative z-10 rounded-sm text-xs font-semibold text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-primary/40 focus-visible:outline-none"
+                    aria-label={`${p.name} services: details and FAQ`}
+                  >
+                    Details
+                  </Link>
                 </div>
               </article>
             </motion.li>

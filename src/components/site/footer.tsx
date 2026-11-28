@@ -1,13 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { ArrowRight, Share2, Sparkles } from "lucide-react";
 import { Logo } from "@/components/brand";
-import { useCatalogFilters } from "@/components/providers";
 import { ThemeToggle } from "@/components/site/header";
 import { PRIVACY_PATH, privacyPolicyPublished } from "@/lib/legal/privacy";
 import { TERMS_PATH, termsPublished } from "@/lib/legal/terms";
+import { servicePagePath, SERVICES_PATH } from "@/lib/seo/service-pages";
 
 /*
  * Global footer. Every link goes to a real route or on-page section; pages
@@ -56,23 +55,22 @@ function FooterLinkItem({ link }: { link: FooterLink }) {
 }
 
 export function Footer({ page = "home" }: { page?: "home" | "ai" | "other" }) {
-  const { explore: exploreHere } = useCatalogFilters();
   // Off the homepage the catalog isn't on the page, so its links go back to it.
   const away = page !== "home";
   const anchor = (hash: string) => (away ? `/${hash}` : hash);
-  const router = useRouter();
-  const explore = (filters?: Parameters<typeof exploreHere>[0]) => (away ? router.push("/#services") : exploreHere(filters));
 
   const columns: { title: string; links: FooterLink[] }[] = [
     {
       title: "Marketplace",
       links: [
-        { label: "All Services", onClick: () => explore() },
+        // SEO-02: real links to the service pages, so crawlers and visitors can follow them (they were buttons).
+        { label: "All Services", href: SERVICES_PATH },
+        { label: "Instagram Services", href: servicePagePath("instagram") },
+        { label: "TikTok Services", href: servicePagePath("tiktok") },
+        { label: "YouTube Services", href: servicePagePath("youtube") },
+        { label: "Facebook Services", href: servicePagePath("facebook") },
+        { label: "Telegram Services", href: servicePagePath("telegram") },
         { label: "Digital Products", href: "/digital-products" },
-        { label: "Instagram", onClick: () => explore({ platform: "instagram" }) },
-        { label: "Facebook", onClick: () => explore({ platform: "facebook" }) },
-        { label: "YouTube", onClick: () => explore({ platform: "youtube" }) },
-        { label: "TikTok", onClick: () => explore({ platform: "tiktok" }) },
         { label: "How It Works", href: anchor("#how-it-works") },
       ],
     },

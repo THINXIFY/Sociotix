@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   // A draft is never indexed; publishing (src/lib/legal/privacy.ts) makes it indexable.
   ...(published ? {} : { robots: { index: false, follow: false } }),
   openGraph: { type: "website", url: PRIVACY_PATH, siteName: SITE.name, title: PRIVACY_TITLE, description: PRIVACY_DESCRIPTION },
-  twitter: { card: "summary", title: PRIVACY_TITLE, description: PRIVACY_DESCRIPTION },
+  twitter: { card: "summary_large_image", title: PRIVACY_TITLE, description: PRIVACY_DESCRIPTION },
 };
 
 export default function PrivacyPage() {

@@ -8,6 +8,7 @@ import { HELP_ARTICLES, helpHref } from "@/lib/help/articles";
 import { PRIVACY_PATH, privacyPolicyPublished } from "@/lib/legal/privacy";
 import { TERMS_PATH, termsPublished } from "@/lib/legal/terms";
 import { SOCIAL_ROUTES } from "@/lib/social/platforms";
+import { SERVICE_PAGE_PLATFORMS, servicePagePath, SERVICES_PATH } from "@/lib/seo/service-pages";
 import { absoluteUrl } from "@/lib/seo/site";
 import { allPublishedArticles } from "@/server/blog/public";
 import { liveDigitalProducts } from "@/server/digital-products/public";
@@ -32,5 +33,5 @@ async function digitalProductPaths() {
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const tools = AI_TOOLS.filter((t) => isIndexableTool(t.id)).map((t) => aiToolHref(t));
-  return ["/", "/about", "/media-kit", "/ai-tools", ...tools, SOCIAL_ROUTES.landing, AI_ROUTES.pricing, "/help", ...HELP_ARTICLES.map((a) => helpHref(a.slug)), ...(privacyPolicyPublished() ? [PRIVACY_PATH] : []), ...(termsPublished() ? [TERMS_PATH] : []), ...(await blogPaths()), ...(await digitalProductPaths())].map((path) => ({ url: absoluteUrl(path) }));
+  return ["/", SERVICES_PATH, ...SERVICE_PAGE_PLATFORMS.map((p) => servicePagePath(p.id)), "/about", "/media-kit", "/ai-tools", ...tools, SOCIAL_ROUTES.landing, AI_ROUTES.pricing, "/register", "/login", "/help", ...HELP_ARTICLES.map((a) => helpHref(a.slug)), ...(privacyPolicyPublished() ? [PRIVACY_PATH] : []), ...(termsPublished() ? [TERMS_PATH] : []), ...(await blogPaths()), ...(await digitalProductPaths())].map((path) => ({ url: absoluteUrl(path) }));
 }

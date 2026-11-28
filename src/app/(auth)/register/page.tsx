@@ -6,8 +6,15 @@ import { RegisterForm } from "@/components/auth/customer-forms";
 import { AuthHeading, FormSkeleton } from "@/components/auth/frame";
 import { readRefCookie, REF_COOKIE } from "@/server/referrals/link";
 import { normalizeCode } from "@/server/referrals/referrals";
+import { CATALOG_TOTALS } from "@/lib/catalog";
 
-export const metadata: Metadata = { title: "Create account · Sociotix" };
+// SEO-02: the sign-up page is public and indexable; one canonical URL, so ?ref= links never become separate entries.
+export const metadata: Metadata = {
+  title: { absolute: "Create a Free Sociotix Account | SMM Panel Sign Up" },
+  description: `Sign up free for Sociotix: browse ${CATALOG_TOTALS.services} social media services across ${CATALOG_TOTALS.platforms} platforms, try Sociotix AI tools and track every order in one dashboard.`,
+  alternates: { canonical: "/register" },
+  robots: { index: true, follow: true },
+};
 
 async function Content({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   // Request-time only: the referral cookie check reads the clock (Date.now), which Next.js refuses during a prerender.
