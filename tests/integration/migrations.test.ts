@@ -51,10 +51,10 @@ describe("migrations", () => {
   it("applies cleanly and is idempotent", async () => {
     await runMigrations(url);
     const first = await inspect();
-    expect(first.tables).toBe(88);
+    expect(first.tables).toBe(92);
     expect(first.triggers).toBeGreaterThanOrEqual(25);
     expect(first.views).toBe(1);
-    expect(first.applied).toBe(28);
+    expect(first.applied).toBe(29);
     await runMigrations(url);
     expect(await inspect()).toEqual(first);
   });
@@ -62,6 +62,9 @@ describe("migrations", () => {
   it("rolls back in reverse order and re-applies", async () => {
     const full = await inspect();
     let latest = full;
+    await runFile("drizzle/rollback/0028_crypto_payments.down.sql");
+    expect(await inspect()).toEqual({ ...latest, tables: 88, triggers: latest.triggers - 8, applied: 28 }); // crypto_payment_options, crypto_payments, payment_evidence_files, crypto_held_funds and their eight safeguard triggers
+    latest = { ...latest, triggers: latest.triggers - 8 };
     await runFile("drizzle/rollback/0027_referral_benefits.down.sql");
     expect(await inspect()).toEqual({ ...latest, tables: 85, triggers: latest.triggers - 1, applied: 27 }); // benefit rules, assessments, events and the benefit lock
     latest = { ...latest, triggers: latest.triggers - 1 };

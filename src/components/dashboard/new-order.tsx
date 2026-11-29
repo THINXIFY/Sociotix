@@ -59,7 +59,9 @@ import {
   useDemoOrders,
   useFavorites,
 } from "./demo-store";
+import { CryptoCheckoutDialog, type OrderRequest, useCryptoAvailability } from "./crypto-checkout";
 import { useLiveAccount } from "./live-account";
+import { CryptoIcon } from "./wallet-ui";
 import { FavoriteButton } from "./favorite-button";
 import { FINDER_QUERY_KEY } from "./finder-key";
 import { FxNote } from "./region";
@@ -395,8 +397,13 @@ function OrderFlow({ params }: { params: URLSearchParams }) {
     focusPending.current = true;
     setStep(s);
   };
+  const liveAccount = useLiveAccount();
+  const cryptoState = useCryptoAvailability(Boolean(liveAccount));
+  const cryptoReady = Boolean(liveAccount && cryptoState.data?.open && cryptoState.data.checkoutOpen);
+  const [cryptoOpen, setCryptoOpen] = React.useState(false);
 
   const ctx: FlowContext = {
+    crypto: { state: cryptoState, ready: cryptoReady, open: cryptoOpen, setOpen: setCryptoOpen },
     claimFocus,
     step,
     platform,
@@ -500,6 +507,8 @@ interface FlowContext {
   reorder: ReorderInfo | null;
   /** Which list the platform step opens on. */
   initialView: BrowseView;
+  /** PAY-CRYPTO: paying for this order with crypto (live mode, when crypto payments and ordering are both open). */
+  crypto: { state: ReturnType<typeof useCryptoAvailability>; ready: boolean; open: boolean; setOpen: (open: boolean) => void };
 }
 
 type StepProps = { ctx: FlowContext };
@@ -1634,6 +1643,9 @@ function ReviewStep({ ctx, service }: StepProps & { service: Service }) {
   const platform = PLATFORM_BY_ID[service.platformId];
   const fields = CATEGORY_FIELDS[service.category];
   const price = pricing(service, ctx.values);
+  // PAY-CRYPTO: in live mode an order can be paid with crypto once ordering and crypto payments are both open.
+  const live = useLiveAccount();
+  const cryptoReady = ctx.crypto.ready;
 
   return (
     <div className="grid grid-cols-1 gap-4 sm:gap-5">
@@ -1679,9 +1691,11 @@ function ReviewStep({ ctx, service }: StepProps & { service: Service }) {
         </section>
       </Panel>
 
+      {live ? <CryptoPayPanel service={service} values={ctx.values} crypto={ctx.crypto} /> : null}
+
       {/* One consolidated notice: checkout status first, then what to know about the service */}
       <Panel className="overflow-hidden" aria-labelledby="before-title">
-        <div role="status" className="flex gap-3 border-b border-soon/20 bg-soon-soft/50 p-4 sm:p-5">
+        <div role="status" className={cn("flex gap-3 border-b border-soon/20 bg-soon-soft/50 p-4 sm:p-5", cryptoReady && "hidden")}>
           <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-soon-soft text-soon" aria-hidden>
             <Lock className="size-4" />
           </span>
@@ -1701,6 +1715,57 @@ function ReviewStep({ ctx, service }: StepProps & { service: Service }) {
         </div>
       </Panel>
     </div>
+  );
+}
+
+/** The order total shown before the quote (the server re-prices it; this is only for display and limits). */
+function orderCents(service: Service, values: Values) {
+  if (!service.price || service.price.currency !== "USD" || service.price.unit !== "per 1,000" || !isQuantityBased(service.category)) return null;
+  const qty = parseNumber(values.quantity ?? "");
+  return Number.isSafeInteger(qty) && qty > 0 ? orderTotalCents("per1000", priceMicros(service.price), qty) : null;
+}
+
+/** The order exactly as the server expects it (it re-validates and re-prices everything). */
+function orderRequestOf(service: Service, values: Values): OrderRequest {
+  const details: Record<string, string | boolean> = {};
+  for (const f of CATEGORY_FIELDS[service.category]) {
+    if (f.kind === "quantity" || f.kind === "link" || f.kind === "budget") continue;
+    const v = (values[f.id] ?? "").trim();
+    if (f.kind === "consent") {
+      if (v) details[f.id] = true;
+    } else if (v) details[f.id] = v;
+  }
+  return { serviceId: service.id, quantity: parseNumber(values.quantity ?? "") || 0, link: (values.link ?? "").trim(), details };
+}
+
+function CryptoPayPanel({ service, values, crypto }: { service: Service; values: Values; crypto: FlowContext["crypto"] }) {
+  const { state, ready } = crypto;
+  const reason = state.loading ? "Checking crypto payments…" : state.error ?? (!state.data?.open ? state.data?.reason : !state.data.checkoutOpen ? "Ordering isn't open yet, so orders can't be paid for. Nothing has been charged." : null);
+  return (
+    <Panel className="overflow-hidden" aria-labelledby="crypto-pay-title">
+      <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center sm:p-5">
+        <div className="flex -space-x-2" aria-hidden>
+          {["USDT", "BTC", "ETH", "BNB"].map((a) => (
+            <CryptoIcon key={a} symbol={a} className="size-9 rounded-full ring-2 ring-card" />
+          ))}
+        </div>
+        <div className="min-w-0">
+          <h3 id="crypto-pay-title" className="font-semibold">
+            Pay with crypto
+          </h3>
+          <p className="mt-0.5 text-sm text-muted-foreground">{ready ? "USDT (BEP20 or TRC20), BTC, ETH or BNB. Your order is placed once two team members verify the payment on the blockchain." : reason}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => crypto.setOpen(true)}
+          disabled={!ready}
+          className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold whitespace-nowrap text-primary-foreground hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-primary/35 focus-visible:outline-none disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground sm:w-auto"
+        >
+          <Lock className="size-4" aria-hidden /> Pay with crypto
+        </button>
+      </div>
+      {ready ? <CryptoCheckoutDialog open={crypto.open} onOpenChange={crypto.setOpen} order={orderRequestOf(service, values)} orderLabel={service.name} amountCents={orderCents(service, values) ?? undefined} /> : null}
+    </Panel>
   );
 }
 
@@ -1755,6 +1820,7 @@ function actionState(ctx: FlowContext) {
     case 2:
       return { disabled: false, hint: null };
     default:
+      if (ctx.crypto.ready && ctx.service?.price) return { disabled: false, hint: "Pay with USDT, BTC, ETH or BNB" };
       return {
         disabled: true,
         hint: ctx.service?.price ? "Checkout isn't open yet — nothing is charged." : "Pricing pending — ordering opens once this service is verified.",
@@ -1765,10 +1831,11 @@ function actionState(ctx: FlowContext) {
 function PrimaryAction({ ctx, compact, className }: { ctx: FlowContext; compact?: boolean; className?: string }) {
   const { disabled } = actionState(ctx);
   const review = ctx.step === 3;
+  const payCrypto = review && ctx.crypto.ready;
   return (
     <button
       type="button"
-      onClick={ctx.next}
+      onClick={payCrypto ? () => ctx.crypto.setOpen(true) : ctx.next}
       disabled={disabled}
       aria-disabled={disabled}
       className={cn(
@@ -1777,7 +1844,7 @@ function PrimaryAction({ ctx, compact, className }: { ctx: FlowContext; compact?
       )}
     >
       {review ? <Lock className="size-4" aria-hidden /> : null}
-      {(compact ? COMPACT_LABEL : ACTION_LABEL)[ctx.step]}
+      {payCrypto ? "Pay with crypto" : (compact ? COMPACT_LABEL : ACTION_LABEL)[ctx.step]}
       {review ? null : <ArrowRight className="size-4 rtl:-scale-x-100" aria-hidden />}
     </button>
   );

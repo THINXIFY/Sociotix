@@ -44,6 +44,7 @@ import type { CustomerDeposit } from "@/lib/deposits";
 import { useDisplay } from "@/lib/i18n";
 import { api } from "@/lib/live-account";
 import { cn } from "@/lib/utils";
+import { CryptoCheckoutDialog, CryptoOptionPicker, OPTION_CHOICE, optionFor, RecentCryptoPayments, useCryptoAvailability } from "./crypto-checkout";
 import { savePaymentPreview } from "./demo-store";
 import { useLiveAccount } from "./live-account";
 import { DepositStatusBadge, LiveDepositDialog, LiveMethodsProvider, registryId, useLiveMethods, useMethodReadiness } from "./live-deposit";
@@ -159,6 +160,10 @@ export function AddFunds() {
   // Live mode: what's usable comes from the server's payment-method registry, never from this page.
   const live = useLiveAccount();
   const methodsState = useMethodReadiness(Boolean(live));
+  // PAY-CRYPTO-01: in live mode the crypto tab offers only the wallets the server has switched on.
+  const cryptoAvail = useCryptoAvailability(Boolean(live) && category === "crypto");
+  const [cryptoVersion, setCryptoVersion] = React.useState(0);
+  const liveOption = live && category === "crypto" ? optionFor(asset, network) : null;
   const liveMethod = live ? (methodsState.methods?.find((m) => m.id === registryId(category, method?.id ?? null)) ?? null) : null;
   const liveBlocker = !live
     ? null
@@ -306,7 +311,17 @@ export function AddFunds() {
               tabIndex={0}
               className="mt-5 rounded-2xl focus-visible:ring-3 focus-visible:ring-primary/20 focus-visible:outline-none"
             >
-              {category === "crypto" ? (
+              {category === "crypto" && live ? (
+                <LiveCryptoChoice
+                  state={cryptoAvail}
+                  value={liveOption}
+                  amountCents={error ? null : Math.round(amount * 100)}
+                  onChange={(id) => {
+                    setAsset(OPTION_CHOICE[id].asset);
+                    setNetwork(OPTION_CHOICE[id].network);
+                  }}
+                />
+              ) : category === "crypto" ? (
                 <CryptoPicker
                   asset={selectedAsset}
                   network={network}
@@ -338,6 +353,7 @@ export function AddFunds() {
             blocker={liveBlocker}
           />
           <RecentRequests live={Boolean(live)} />
+          {live ? <RecentCryptoPayments version={cryptoVersion} /> : null}
         </aside>
       </div>
 
@@ -351,7 +367,10 @@ export function AddFunds() {
         }}
       />
 
-      {live && !error && !missing && liveMethod?.acceptingRequests ? (
+      {live && category === "crypto" && !error && !missing && liveMethod?.acceptingRequests ? (
+        <CryptoCheckoutDialog key={liveOption ?? "none"} open={checkoutOpen} onOpenChange={setCheckoutOpen} amountCents={Math.round(amount * 100)} optionId={liveOption} onChanged={() => setCryptoVersion((n) => n + 1)} />
+      ) : null}
+      {live && category !== "crypto" && !error && !missing && liveMethod?.acceptingRequests ? (
         <LiveDepositDialog open={checkoutOpen} onOpenChange={setCheckoutOpen} amount={amount} method={liveMethod} />
       ) : null}
       {!live && !error && !missing ? (
@@ -367,6 +386,37 @@ export function AddFunds() {
       ) : null}
     </div>
     </LiveMethodsProvider>
+  );
+}
+
+/** Live mode: the five real receiving wallets, as switched on by the operator (none until crypto is approved). */
+function LiveCryptoChoice({
+  state,
+  value,
+  onChange,
+  amountCents,
+}: {
+  state: ReturnType<typeof useCryptoAvailability>;
+  value: ReturnType<typeof optionFor>;
+  onChange: (id: NonNullable<ReturnType<typeof optionFor>>) => void;
+  amountCents: number | null;
+}) {
+  if (state.loading) return <div className="h-32 animate-pulse rounded-2xl bg-muted motion-reduce:animate-none" aria-label="Loading crypto options" />;
+  if (state.error || !state.data?.open)
+    return (
+      <p role="status" className="flex gap-2.5 rounded-2xl border border-soon/30 bg-soon-soft/50 p-4 text-sm">
+        <Lock className="mt-0.5 size-4 shrink-0 text-soon" aria-hidden />
+        {state.error ?? state.data?.reason ?? "Crypto payments aren't available yet."}
+      </p>
+    );
+  return (
+    <div className="space-y-3">
+      <CryptoOptionPicker options={state.data.options} value={value} onChange={onChange} amountCents={amountCents} />
+      <p className="flex gap-2 text-xs leading-relaxed text-muted-foreground">
+        <ShieldAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+        Only these coins and networks are accepted. Sending anything else, or on another network, can&apos;t be recovered.
+      </p>
+    </div>
   );
 }
 

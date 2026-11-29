@@ -19,11 +19,19 @@ import { loadEnvFiles } from "../db/shared";
 
 export type CodeLocks = { submissions: boolean; refunds: boolean; adjustments: boolean; financialOperations: boolean };
 
-export function launchLockViolations(env: Env, locks: CodeLocks): string[] {
+/**
+ * `commerceLock` (from --commerce-lock, i.e. COMMERCE_LOCK=true in deploy.conf) also keeps crypto payments off. Crypto
+ * is the one payment method that can be switched on, and only by lifting the commerce lock as part of the signed-off
+ * launch (RELEASE_CHECKLIST.md); bank transfers and every postponed integration stay refused regardless.
+ */
+export function launchLockViolations(env: Env, locks: CodeLocks, opts: { commerceLock?: boolean } = {}): string[] {
+  const commerceLock = opts.commerceLock ?? true;
   const out: string[] = [];
   if (env.APP_ENV !== "production" && env.APP_ENV !== "preview") out.push(`APP_ENV must be production or preview on a server (is ${env.APP_ENV})`);
   if (env.DEMO_MODE) out.push("DEMO_MODE must be false");
   if (env.PAYMENTS_BANK_ENABLED) out.push("PAYMENTS_BANK_ENABLED must stay false until payments are approved");
+  if (env.PAYMENTS_CRYPTO_ENABLED && commerceLock) out.push("PAYMENTS_CRYPTO_ENABLED must stay false while the commerce lock is on (lift it only as part of the signed-off launch)");
+  if (env.PAYMENTS_CRYPTO_PREVIEW_FIXTURES) out.push("PAYMENTS_CRYPTO_PREVIEW_FIXTURES is for local previews only");
   if (env.AI_PROVIDER !== "none" || env.AI_GENERATION_ENABLED || env.AI_ANONYMOUS_ENABLED) out.push("AI_PROVIDER, AI_GENERATION_ENABLED and AI_ANONYMOUS_ENABLED must stay off (AI is postponed)");
   if (env.SOCIAL_PROVIDERS_ENABLED || env.SOCIAL_PUBLISHING_ENABLED) out.push("SOCIAL_PROVIDERS_ENABLED and SOCIAL_PUBLISHING_ENABLED must stay empty (social integrations are postponed)");
   if (locks.submissions) out.push("provider submissions are switched on in code (SUBMISSIONS_ENABLED)");
@@ -64,7 +72,7 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/ops/preflight.ts")) {
       console.error(`✖ ${e instanceof Error ? e.message : String(e)}`);
       process.exit(1);
     }
-    const violations = launchLockViolations(env, { submissions: SUBMISSIONS_ENABLED, refunds: REFUNDS_ENABLED, adjustments: ADJUSTMENTS_ENABLED, financialOperations: FINANCIAL_OPERATIONS_ENABLED });
+    const violations = launchLockViolations(env, { submissions: SUBMISSIONS_ENABLED, refunds: REFUNDS_ENABLED, adjustments: ADJUSTMENTS_ENABLED, financialOperations: FINANCIAL_OPERATIONS_ENABLED }, { commerceLock: process.argv.includes("--commerce-lock") });
     if (process.argv.includes("--db") || process.argv.includes("--commerce-lock")) {
       try {
         const state = await databaseState(env.DATABASE_URL!);

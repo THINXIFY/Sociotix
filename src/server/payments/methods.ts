@@ -10,7 +10,10 @@ import { type Env, getEnv } from "../env";
  *   third-party processor. It becomes available only when the operator turns
  *   it on and supplies the business's real receiving account (env), and it is
  *   verified by staff against the bank's own statement, by two people.
- * - Crypto, card and PayPal need an approved processor (OPEN_DECISIONS D3)
+ * - Crypto (PAY-CRYPTO-01) is paid manually to Sociotix's own wallets and
+ *   verified on the blockchain by two staff members; it's on only when the
+ *   operator sets PAYMENTS_CRYPTO_ENABLED (and each wallet is enabled).
+ * - Card and PayPal need an approved processor (OPEN_DECISIONS D3)
  *   and an integration that doesn't exist yet. They are never "configured",
  *   whatever the environment says: there is no adapter to verify settlement,
  *   so no address, rate or confirmation is ever produced for them.
@@ -35,6 +38,7 @@ function bankConfigured(env: Env) {
 
 export function methodReadiness(env: Env | null = safeEnv()): MethodReadiness[] {
   const bank = env ? bankConfigured(env) : false;
+  const crypto = Boolean(env?.PAYMENTS_CRYPTO_ENABLED);
   const limits = { minCents: DEPOSIT_LIMITS_CENTS.min, maxCents: DEPOSIT_LIMITS_CENTS.max };
   const unavailable = (id: DepositMethodId, name: string, category: MethodReadiness["category"], extra: string): MethodReadiness => ({
     id,
@@ -69,7 +73,25 @@ export function methodReadiness(env: Env | null = safeEnv()): MethodReadiness[] 
       expiresInHours: BANK_EXPIRY_HOURS,
       blockers: bank ? [] : ["Sociotix's receiving bank account hasn't been configured, so bank transfers can't be accepted yet."],
     },
-    unavailable("crypto", "Cryptocurrency", "crypto", "Deposit addresses are only ever issued by an approved processor; none are generated here."),
+    {
+      // PAY-CRYPTO-01: manual crypto to Sociotix's own five wallets, verified on the blockchain by two staff members.
+      id: "crypto",
+      name: "Cryptocurrency",
+      category: "crypto",
+      configured: crypto,
+      acceptingRequests: crypto,
+      verification: {
+        kind: "blockchain_review",
+        available: crypto,
+        description: "Staff check the transaction on the blockchain itself (receiving address, network, token, amount and confirmations). A second staff member re-checks before the wallet is credited.",
+      },
+      currencies: ["USD"],
+      networks: crypto ? ["USDT · BEP20", "USDT · TRC20", "BTC · Bitcoin", "ETH · Ethereum", "BNB · BEP20"] : [],
+      requiredCustomerInfo: ["Send the exact amount shown, on the network shown.", "Submit your transaction hash (TXID) and a screenshot.", "Never share your private key or seed phrase with anyone."],
+      limits,
+      expiresInHours: env?.PAYMENTS_CRYPTO_SUBMIT_HOURS ?? null,
+      blockers: crypto ? [] : ["Crypto payments aren't switched on yet, so they can't be accepted."],
+    },
     unavailable("card", "Visa / Mastercard", "card", "Card payments need an approved card processor."),
     unavailable("paypal", "PayPal", "other", "PayPal payments need an approved PayPal business integration."),
   ];

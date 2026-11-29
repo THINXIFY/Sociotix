@@ -6,7 +6,7 @@ import { z } from "zod";
 import { type CustomerDeposit, DEPOSIT_LIMITS_CENTS, DEPOSIT_STATUS_META, type DepositMethodId, type DepositStatus, OPEN_DEPOSIT_STATUSES } from "@/lib/deposits";
 import { audit } from "../audit";
 import type { Db, Executor } from "../db/client";
-import { customers, depositReviews, deposits, journalEntries, staffNotes, users } from "../db/schema";
+import { cryptoPayments, customers, depositReviews, deposits, journalEntries, staffNotes, users } from "../db/schema";
 import { AppError, errors, pgErrorOf } from "../errors";
 import { openClearingAccount, openWallet } from "../ledger/accounts";
 import { postJournalEntry } from "../ledger/ledger";
@@ -94,6 +94,8 @@ export async function createDeposit(db: Db, actor: { userId: string; customerId:
   const earlier = await existing();
   if (earlier) return earlier;
 
+  // Crypto payments carry a quote and a receiving wallet: they're created only through the crypto checkout.
+  if (input.method === "crypto") throw new AppError("FEATURE_DISABLED", "Use the crypto checkout to pay with cryptocurrency.", { details: { method: "crypto" } });
   const method = readinessOf(input.method);
   if (!method.acceptingRequests) throw new AppError("FEATURE_DISABLED", `${method.name} isn't available yet. ${method.blockers[0] ?? ""}`.trim(), { details: { method: input.method } });
 
@@ -168,6 +170,10 @@ export async function cancelOwnDeposit(db: Db, actor: { userId: string; customer
     if (!row) throw errors.notFound("That deposit");
     if (row.status === "cancelled") return toCustomer(row, null);
     if (row.status !== "awaiting_payment" && row.status !== "created") throw errors.conflict(`This request is ${DEPOSIT_STATUS_META[row.status as DepositStatus].label.toLowerCase()} and can't be cancelled.`);
+    if (row.method === "crypto") {
+      const [cp] = await tx.select({ txid: cryptoPayments.txid }).from(cryptoPayments).where(eq(cryptoPayments.depositId, row.id)).limit(1);
+      if (cp?.txid) throw errors.conflict("You've already submitted a payment for this request, so it can't be cancelled. Our team is verifying it.");
+    }
     const [updated] = await tx.update(deposits).set({ status: "cancelled", statusReason: "Cancelled by you.", updatedAt: new Date() }).where(eq(deposits.id, row.id)).returning();
     await audit(tx, { actorUserId: actor.userId, actorType: "customer", action: "deposit.cancelled", targetType: "deposit", targetId: row.id, ip: client.ip, userAgent: client.userAgent });
     return toCustomer(updated, null);
@@ -179,7 +185,8 @@ export async function expireDeposits(db: Executor, now = new Date()) {
   const rows = await db
     .update(deposits)
     .set({ status: "expired", statusReason: "No payment was received before this request expired.", updatedAt: now })
-    .where(and(eq(deposits.status, "awaiting_payment"), lt(deposits.expiresAt, now)))
+    // A crypto payment whose proof was submitted never expires: the money may already be on the way to review.
+    .where(and(eq(deposits.status, "awaiting_payment"), lt(deposits.expiresAt, now), sql`not exists (select 1 from crypto_payments cp where cp.deposit_id = ${deposits.id} and cp.txid is not null)`))
     .returning({ id: deposits.id });
   return { expired: rows.length };
 }
@@ -306,6 +313,11 @@ export async function getDepositForStaff(db: Executor, reference: string, viewer
     }
   }
   if (status === "awaiting_payment" && !method.verification.available) next = { id: "wait_for_customer", label: "Waiting", explain: "Nothing can be verified until the method's verification is configured." };
+  if (d.method === "crypto") {
+    // Crypto has its own review screen with the blockchain check; the bank steps never apply.
+    blockers.length = 0;
+    next = { id: "none", label: "Review in Crypto payments", explain: "Crypto payments are verified against the blockchain in Payments → Crypto payments." };
+  }
 
   const who = (n: string | null, e: string) => n || e;
   return {
@@ -325,7 +337,8 @@ export async function getDepositForStaff(db: Executor, reference: string, viewer
     reviews: reviews.map((r) => ({ step: r.step as "first" | "second", decision: r.decision as "approve" | "reject", evidence: r.checklist as Record<string, unknown>, decidedAt: r.decidedAt.toISOString(), by: who(r.byName, r.byEmail), mine: Boolean(viewerUserId && r.by === viewerUserId) })),
     notes: notes.map((n) => ({ id: n.id, body: n.body, at: n.at.toISOString(), by: who(n.byName, n.byEmail) })),
     ledgerEntry: entry ? { id: entry.id, kind: entry.kind, postedAt: entry.createdAt.toISOString(), idempotencyKey: entry.idempotencyKey } : null,
-    verification: method.verification,
+    // Crypto deposits are verified on their own screen; the bank-transfer actions never apply to them.
+    verification: d.method === "crypto" ? { ...method.verification, available: false } : method.verification,
     blockers,
     next,
   };
@@ -358,6 +371,7 @@ type Staff = { userId: string };
 function requireVerification(method: DepositMethodId) {
   const r = readinessOf(method);
   if (!r.verification.available) throw new AppError("FEATURE_DISABLED", `${r.name} verification isn't configured, so this deposit can't be verified.`, { details: { method } });
+  if (r.verification.kind === "blockchain_review") throw new AppError("FEATURE_DISABLED", "Crypto payments are verified in Payments → Crypto payments, against the blockchain.");
   if (r.verification.kind !== "bank_statement_review") throw new AppError("FEATURE_DISABLED", "This deposit can only be confirmed by its payment processor.");
 }
 
@@ -437,12 +451,14 @@ export async function verifyAndCredit(db: Db, staff: Staff, reference: string, c
 export const rejectSchema = z.object({ reason: z.string().trim().min(10, "Explain the rejection in at least 10 characters.").max(300) }).strict();
 
 /** Reject a request. The reason is shown to the customer. After a receipt is recorded, only a different person can reject. */
-export async function rejectDeposit(db: Db, staff: Staff, reference: string, raw: unknown, client: Client = {}) {
+export async function rejectDeposit(db: Db, staff: Staff, reference: string, raw: unknown, client: Client = {}, opts: { crypto?: boolean } = {}) {
   const { reason } = rejectSchema.parse(raw);
   if (looksSensitive(reason)) throw new AppError("VALIDATION_FAILED", "The reason can't contain passwords, codes, keys or card numbers.", { details: { field: "reason" } });
   return db.transaction(async (tx) => {
     const [d] = await tx.select().from(deposits).where(eq(deposits.publicRef, reference)).for("update").limit(1);
     if (!d) throw errors.notFound("That deposit");
+    // Crypto payments are rejected from their own screen, which also closes the linked order.
+    if (d.method === "crypto" && !opts.crypto) throw new AppError("FEATURE_DISABLED", "Crypto payments are reviewed in Payments → Crypto payments.");
     if (!["awaiting_payment", "expired", "under_review"].includes(d.status)) throw errors.conflict(`This deposit is ${DEPOSIT_STATUS_META[d.status as DepositStatus].label.toLowerCase()} and can't be rejected.`);
     if (d.status === "expired") {
       // An expired request with nothing received is already closed for the customer.

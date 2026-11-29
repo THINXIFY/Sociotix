@@ -9,6 +9,7 @@ import { useLiveAccount } from "./live-account";
 import { FxNote } from "./region";
 import { ASSET_BY_SYMBOL, NETWORKS } from "@/lib/payments";
 import { cn } from "@/lib/utils";
+import { CHAIN_MARK, OFFICIAL_COIN_MARKS } from "./crypto-marks";
 import { DemoTag, newOrderHref, ROUTES, transactionsHref } from "./shared";
 
 /* -------------------------------------------------------------------------- */
@@ -89,13 +90,33 @@ const GLYPHS: Record<string, React.ReactNode> = {
   ),
 };
 
-export function CryptoIcon({ symbol, className }: { symbol: string; className?: string }) {
+export function CryptoIcon({ symbol, className, chain }: { symbol: string; className?: string; chain?: string }) {
   const asset = ASSET_BY_SYMBOL[symbol];
-  return (
-    <svg viewBox="0 0 32 32" className={cn("size-9 shrink-0", className)} aria-hidden>
-      <circle cx="16" cy="16" r="16" fill={asset?.color ?? "#6b7280"} />
-      {GLYPHS[symbol] ?? <Letter>{symbol.slice(0, 1)}</Letter>}
+  const official = OFFICIAL_COIN_MARKS[symbol];
+  const icon = (
+    <svg viewBox="0 0 32 32" className={cn("size-9 shrink-0", !chain && className)} aria-hidden>
+      {official ?? (
+        <>
+          <circle cx="16" cy="16" r="16" fill={asset?.color ?? "#6b7280"} />
+          {GLYPHS[symbol] ?? <Letter>{symbol.slice(0, 1)}</Letter>}
+        </>
+      )}
     </svg>
+  );
+  // A token on another coin's chain carries that chain's mark (USDT on BNB Chain, USDT on TRON).
+  const badge = chain ? CHAIN_MARK[chain] : undefined;
+  if (!chain) return icon;
+  return (
+    <span className={cn("relative inline-grid size-9 shrink-0", className)} aria-hidden>
+      <svg viewBox="0 0 32 32" className="size-full">
+        {official ?? <circle cx="16" cy="16" r="16" fill={asset?.color ?? "#6b7280"} />}
+      </svg>
+      {badge && badge !== symbol ? (
+        <svg viewBox="0 0 32 32" className="absolute -end-0.5 -bottom-0.5 size-[45%] rounded-full ring-2 ring-card">
+          {OFFICIAL_COIN_MARKS[badge]}
+        </svg>
+      ) : null}
+    </span>
   );
 }
 

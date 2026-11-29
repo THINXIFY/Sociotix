@@ -55,7 +55,20 @@ export const PROVIDER_TYPE = ["manual", "api"] as const;
 export const PROVIDER_AUTH = ["api_key", "oauth", "basic", "none"] as const;
 
 export const LEDGER_ACCOUNT_TYPE = ["asset", "liability", "revenue", "contra_revenue", "expense"] as const;
-export const JOURNAL_KIND = ["deposit_credit", "order_debit", "order_revenue", "order_cancel", "refund", "reward_credit", "provider_cost", "adjustment", "reversal"] as const;
+export const JOURNAL_KIND = [
+  "deposit_credit",
+  "order_debit",
+  "order_revenue",
+  "order_cancel",
+  "refund",
+  "reward_credit",
+  "provider_cost",
+  "adjustment",
+  "reversal",
+  // PAY-CRYPTO-01: crypto received but not (fully) credited is held as money owed, then returned or credited.
+  "crypto_hold",
+  "crypto_hold_release",
+] as const;
 
 export const DEPOSIT_METHOD = ["crypto", "card", "bank", "paypal"] as const;
 export const DEPOSIT_STATUS = ["created", "awaiting_payment", "settling", "settled", "under_review", "credited", "rejected", "expired", "failed", "cancelled"] as const;

@@ -40,7 +40,8 @@ const SECURITY_HEADERS = [
 ];
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // `npm run dev:crypto-preview -- --serve` runs a second dev server beside the normal one; it needs its own build folder.
+  ...(isDev && process.env.SOCIOTIX_DIST_DIR === ".next-crypto-preview" ? { distDir: ".next-crypto-preview" } : {}),
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,

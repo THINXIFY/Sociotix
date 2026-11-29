@@ -385,6 +385,8 @@ export const deposits = pgTable(
     /** Credited ⇔ a ledger entry exists. Pending money is never in a wallet. */
     check("deposits_credited_check", sql`(${t.status} = 'credited') = (${t.creditedEntryId} is not null)`),
     check("deposits_settled_check", sql`${t.status} not in ('settled', 'credited') or ${t.settledAt} is not null`),
+    /** PAY-CRYPTO-01: a crypto deposit is always tied to one chain's clearing account. */
+    check("deposits_crypto_processor_check", sql`${t.method} <> 'crypto' or ${t.processor} in ('crypto_bsc', 'crypto_tron', 'crypto_bitcoin', 'crypto_ethereum')`),
   ],
 );
 

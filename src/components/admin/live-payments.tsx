@@ -1,8 +1,9 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { BadgeCheck, Ban, CircleAlert, CircleCheck, CircleDashed, Landmark, Lock, RotateCcw, Scale, Search, ShieldCheck, Wallet, X } from "lucide-react";
+import { BadgeCheck, Ban, Bitcoin, CircleAlert, CircleCheck, CircleDashed, Landmark, Lock, RotateCcw, Scale, Search, ShieldCheck, Wallet, X } from "lucide-react";
 import { DepositStatusBadge } from "@/components/dashboard/live-deposit";
 import { Pagination } from "@/components/dashboard/shared";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -145,7 +146,12 @@ export function LivePayments() {
       <header>
         <p className="text-[0.8rem] font-medium text-muted-foreground">Finance</p>
         <h1 className="font-heading mt-1.5 text-[1.6rem] leading-tight font-extrabold tracking-tight sm:text-[1.9rem]">Payments</h1>
-        <p className="mt-1 max-w-2xl text-[0.95rem] text-muted-foreground">Deposit requests, verification and wallet liabilities from the ledger. Customer deposits are money owed to customers — never revenue.</p>
+        <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
+          <p className="max-w-2xl text-[0.95rem] text-muted-foreground">Deposit requests, verification and wallet liabilities from the ledger. Customer deposits are money owed to customers — never revenue.</p>
+          <Link href="/admin/payments/crypto" className="inline-flex h-10 items-center gap-2 rounded-full border bg-card px-4 text-sm font-semibold hover:bg-muted">
+            <Bitcoin className="size-4" aria-hidden /> Crypto payments
+          </Link>
+        </div>
       </header>
 
       {overview.error ? (

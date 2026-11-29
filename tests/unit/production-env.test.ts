@@ -42,7 +42,7 @@ describe("production environment template", () => {
 
   it("keeps every postponed integration off and passes the release preflight", () => {
     const env = parseEnv(FILLED);
-    expect(env).toMatchObject({ AI_PROVIDER: "none", AI_GENERATION_ENABLED: false, AI_ANONYMOUS_ENABLED: false, PAYMENTS_BANK_ENABLED: false, EMAIL_NOTIFICATIONS: false });
+    expect(env).toMatchObject({ AI_PROVIDER: "none", AI_GENERATION_ENABLED: false, AI_ANONYMOUS_ENABLED: false, PAYMENTS_BANK_ENABLED: false, PAYMENTS_CRYPTO_ENABLED: false, EMAIL_NOTIFICATIONS: false });
     expect(launchLockViolations(env, LOCKS_OFF)).toEqual([]);
   });
 

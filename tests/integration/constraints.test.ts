@@ -62,9 +62,11 @@ describe("keys, uniqueness and checks", () => {
   it("one processor payment can only be recorded once", async () => {
     const { customer } = await createCustomer(db);
     const ref = `pay_${uid()}`;
-    const row = () => db.insert(deposits).values({ publicRef: `DEP-${uid()}`, customerId: customer.id, amountCents: 2000, method: "crypto", processor: "proc", processorRef: ref });
+    const row = () => db.insert(deposits).values({ publicRef: `DEP-${uid()}`, customerId: customer.id, amountCents: 2000, method: "crypto", processor: "crypto_tron", processorRef: ref });
     await row();
     expect(await sqlState(row())).toBe("23505");
+    // PAY-CRYPTO-01: a crypto deposit always belongs to one of the four chain clearing accounts.
+    expect(await sqlState(db.insert(deposits).values({ publicRef: `DEP-${uid()}`, customerId: customer.id, amountCents: 2000, method: "crypto", processor: "proc" }))).toBe("23514");
   });
 
   it("referrals: no self-referral and a customer is referred once", async () => {

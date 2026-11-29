@@ -3,6 +3,7 @@ import { ensureSystemRoles } from "@/server/auth/roles";
 import { createDb, type Db } from "@/server/db/client";
 import { platforms, serviceEligibility, services } from "@/server/db/schema";
 import { ensureSystemAccounts } from "@/server/ledger/accounts";
+import { seedCryptoOptions } from "@/server/payments/crypto/options";
 import { PLATFORMS, SERVICES } from "@/lib/catalog";
 import { getEnv } from "@/server/env";
 import { describeTarget, fail, loadEnvFiles, requireDatabaseUrl, requireSafeTarget } from "./shared";
@@ -40,6 +41,8 @@ export async function seedReferenceData(db: Db) {
       .insert(serviceEligibility)
       .values(SERVICES.map((s) => ({ serviceId: s.id })))
       .onConflictDoNothing();
+    // PAY-CRYPTO-01: the five receiving wallets, switched off and unconfirmed. Existing rows are never changed.
+    await seedCryptoOptions(tx);
   });
   const [counts] = (await db.execute<{ roles: string; services: string; accounts: string }>(sql`select (select count(*) from roles)::text as roles, (select count(*) from services)::text as services, (select count(*) from ledger_accounts)::text as accounts`)).rows;
   return counts;

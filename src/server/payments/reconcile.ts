@@ -81,6 +81,8 @@ export async function financialSummary(db: Db) {
       adjustments: k("adjustment"),
       rewards: k("reward_credit"),
       reversals: k("reversal"),
+      // PAY-CRYPTO-01: held crypto (an overpayment's excess, an underpayment…) credited to a balance.
+      heldCryptoCredits: k("crypto_hold_release"),
     },
   };
 }
@@ -98,7 +100,9 @@ export interface ReconciliationException {
     | "order_release_mismatch"
     | "orphan_order_debit"
     | "committed_funds_mismatch"
-    | "revenue_mismatch";
+    | "revenue_mismatch"
+    | "crypto_funds_held"
+    | "crypto_held_mismatch";
   message: string;
   reference?: string;
 }
@@ -157,6 +161,18 @@ export async function reconcile(db: Db) {
   const movementTotal = Object.values(summary.walletMovements).reduce((s, m) => s + m.cents, 0);
   if (movementTotal !== summary.walletLiabilitiesCents)
     exceptions.push({ code: "wallet_total_mismatch", message: `Wallet liabilities ${summary.walletLiabilitiesCents} ≠ sum of wallet movements ${movementTotal}.` });
+
+  // PAY-CRYPTO-01: crypto that arrived but wasn't credited is owed to someone. Every open item is reported until a
+  // second person returns or credits it, and the held liability must equal the open items' value exactly.
+  const held = await db.execute<{ id: string; txid: string; reason: string; cents: string | null; since: string }>(sql`
+    select id, txid, reason, usd_cents::text as cents, recorded_at::text as since from crypto_held_funds where status = 'open' order by recorded_at`);
+  for (const r of held.rows)
+    exceptions.push({ code: "crypto_funds_held", message: `Crypto held since ${r.since.slice(0, 10)} (${r.reason.replace(/_/g, " ")}${r.cents ? `, $${(n(r.cents) / 100).toFixed(2)}` : ", no USD value"}) must be returned or credited.`, reference: r.txid });
+  const heldBalance = await db.execute<{ booked: string; open: string }>(sql`
+    select (select coalesce(sum(b.balance_cents), 0) from ledger_accounts a left join account_balances b on b.account_id = a.id where a.code like 'crypto_held:%')::text as booked,
+           (select coalesce(sum(usd_cents), 0) from crypto_held_funds where status = 'open')::text as open`);
+  if (n(heldBalance.rows[0]?.booked) !== n(heldBalance.rows[0]?.open))
+    exceptions.push({ code: "crypto_held_mismatch", message: `Held crypto liability ${heldBalance.rows[0]?.booked ?? 0} ≠ open held items ${heldBalance.rows[0]?.open ?? 0}.` });
 
   return { ok: exceptions.length === 0, checkedAt: new Date().toISOString(), exceptions, summary };
 }

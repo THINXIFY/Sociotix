@@ -120,25 +120,27 @@ function validateDetails(category: ServiceCategory, link: string, details: Recor
   return out;
 }
 
+export type CreateOrderInput = z.output<typeof createOrderSchema>;
+
+/** An order that passed every check and has a frozen price, ready to be inserted and charged. */
+export interface PreparedOrder {
+  input: CreateOrderInput;
+  serviceId: string;
+  priceVersionId: string;
+  unitPriceMicros: number;
+  totalCents: number;
+  link: string;
+  details: Record<string, string>;
+  snapshot: Record<string, unknown>;
+}
+
 /**
- * Places an order and charges the wallet atomically. Every input the price
- * depends on is re-read on the server; nothing the client sends about price,
- * status or balance is used.
+ * Every check an order must pass before money moves: checkout open, an active account, a visible service with all
+ * six gates (the current purchasable price version), quantity limits and the service's own form. Nothing the
+ * client sends about price is used. Also used to quote a crypto payment for an order, and again when that payment
+ * is approved, so both see exactly the same rules.
  */
-export async function createOrder(db: Db, actor: Customer, raw: unknown, idempotencyKey: string | null, client: Client = {}) {
-  if (!idempotencyKey || !ORDER_KEY.test(idempotencyKey)) throw new AppError("VALIDATION_FAILED", "A request key is required. Please refresh and try again.", { details: { field: "idempotencyKey" } });
-  const input = createOrderSchema.parse(raw);
-  const requestHash = createHash("sha256").update(JSON.stringify(input)).digest("hex");
-
-  const replay = async () => {
-    const [row] = await db.select().from(orders).where(and(eq(orders.customerId, actor.customerId), eq(orders.idempotencyKey, idempotencyKey))).limit(1);
-    if (!row) return null;
-    if (row.requestHash !== requestHash) throw errors.idempotencyConflict();
-    return { order: (await getOwnOrder(db, actor.customerId, row.publicRef))!, replayed: true };
-  };
-  const earlier = await replay();
-  if (earlier) return earlier;
-
+export async function prepareOrder(db: Executor, actor: Customer, input: CreateOrderInput): Promise<PreparedOrder> {
   if (!(await checkoutEnabled(db))) throw new AppError("FEATURE_DISABLED", "Ordering isn't open yet. Nothing has been charged.");
   const [account] = await db.select({ status: users.status }).from(users).where(eq(users.id, actor.userId)).limit(1);
   if (account?.status !== "active") throw errors.forbidden("place orders");
@@ -179,50 +181,90 @@ export async function createOrder(db: Db, actor: Customer, raw: unknown, idempot
     priceVersionId: price.id,
     priceEffectiveFrom: price.effectiveFrom.toISOString(),
   };
+  return { input, serviceId: svc.s.id, priceVersionId: price.id, unitPriceMicros: price.priceMicros, totalCents, link, details, snapshot };
+}
 
-  const created = await db.transaction(async (tx) => {
-    // One order at a time per customer: serialises the rate limit and the wallet check.
-    await tx.execute(sql`select id from customers where id = ${actor.customerId} for update`);
+/**
+ * Inserts a prepared order and debits the wallet in the caller's transaction. Returns null when a concurrent retry
+ * with the same key already inserted it. The ledger refuses a debit below zero, which rolls the order back too.
+ */
+export async function insertChargedOrder(
+  tx: Db,
+  actor: Customer,
+  p: PreparedOrder,
+  keys: { idempotencyKey: string; requestHash: string },
+  client: Client = {},
+  opts: { rateLimit?: boolean; paidWith?: { method: "crypto"; paymentRef: string } } = {},
+) {
+  // One order at a time per customer: serialises the rate limit and the wallet check.
+  await tx.execute(sql`select id from customers where id = ${actor.customerId} for update`);
+  if (opts.rateLimit !== false) {
     const [{ n }] = await tx.select({ n: count() }).from(orders).where(and(eq(orders.customerId, actor.customerId), gt(orders.placedAt, new Date(Date.now() - 60_000))));
     if (Number(n) >= ORDERS_PER_MINUTE) throw new AppError("RATE_LIMITED", "You're placing orders very quickly. Please wait a minute and try again.");
-    const [row] = await tx
-      .insert(orders)
-      .values({
-        publicRef: newRef(),
-        customerId: actor.customerId,
-        serviceId: svc.s.id,
-        priceVersionId: price.id,
-        quantity: input.quantity,
-        link: link || null,
-        fieldValues: details,
-        unitPriceMicros: price.priceMicros,
-        totalCents,
-        status: "pending_review",
-        reviewRequired: true,
-        idempotencyKey,
-        requestHash,
-        priceSnapshot: snapshot,
-      })
-      .onConflictDoNothing({ target: [orders.customerId, orders.idempotencyKey] })
-      .returning();
-    if (!row) return null; // a concurrent retry with this key won
-    const wallet = await openWallet(tx, actor.customerId);
-    // Locks the wallet and refuses if it would go below zero (rolls back the order too).
-    const posted = await postJournalEntry(tx as unknown as Db, {
-      kind: "order_debit",
-      idempotencyKey: `order:${row.id}:debit`,
-      description: `Order ${row.publicRef}`,
-      reference: { type: "order", id: row.publicRef },
-      lines: [
-        { accountCode: wallet, amountCents: totalCents },
-        { accountCode: "orders_in_progress", amountCents: -totalCents },
-      ],
-    });
-    await tx.update(orders).set({ debitEntryId: posted.entryId }).where(eq(orders.id, row.id));
-    await tx.insert(orderEvents).values({ orderId: row.id, type: "created", toStatus: "pending_review", actorType: "customer", actorId: actor.userId, data: { totalCents, notify: "order.created" } });
-    await audit(tx, { actorUserId: actor.userId, actorType: "customer", action: "order.created", targetType: "order", targetId: row.id, after: { totalCents, serviceId: svc.s.id, quantity: input.quantity }, ip: client.ip, userAgent: client.userAgent });
-    return row;
+  }
+  const paid = opts.paidWith ? { paidWith: opts.paidWith.method, paymentRef: opts.paidWith.paymentRef } : {};
+  const [row] = await tx
+    .insert(orders)
+    .values({
+      publicRef: newRef(),
+      customerId: actor.customerId,
+      serviceId: p.serviceId,
+      priceVersionId: p.priceVersionId,
+      quantity: p.input.quantity,
+      link: p.link || null,
+      fieldValues: p.details,
+      unitPriceMicros: p.unitPriceMicros,
+      totalCents: p.totalCents,
+      status: "pending_review",
+      reviewRequired: true,
+      idempotencyKey: keys.idempotencyKey,
+      requestHash: keys.requestHash,
+      priceSnapshot: { ...p.snapshot, ...paid },
+    })
+    .onConflictDoNothing({ target: [orders.customerId, orders.idempotencyKey] })
+    .returning();
+  if (!row) return null; // a concurrent retry with this key won
+  const wallet = await openWallet(tx, actor.customerId);
+  // Locks the wallet and refuses if it would go below zero (rolls back the order too).
+  const posted = await postJournalEntry(tx, {
+    kind: "order_debit",
+    idempotencyKey: `order:${row.id}:debit`,
+    description: `Order ${row.publicRef}`,
+    reference: { type: "order", id: row.publicRef },
+    lines: [
+      { accountCode: wallet, amountCents: p.totalCents },
+      { accountCode: "orders_in_progress", amountCents: -p.totalCents },
+    ],
   });
+  await tx.update(orders).set({ debitEntryId: posted.entryId }).where(eq(orders.id, row.id));
+  await tx.insert(orderEvents).values({ orderId: row.id, type: "created", toStatus: "pending_review", actorType: "customer", actorId: actor.userId, data: { totalCents: p.totalCents, notify: "order.created", ...paid } });
+  await audit(tx, { actorUserId: actor.userId, actorType: "customer", action: "order.created", targetType: "order", targetId: row.id, after: { totalCents: p.totalCents, serviceId: p.serviceId, quantity: p.input.quantity, ...paid }, ip: client.ip, userAgent: client.userAgent });
+  return row;
+}
+
+export const orderRequestHash = (input: CreateOrderInput) => createHash("sha256").update(JSON.stringify(input)).digest("hex");
+
+/**
+ * Places an order and charges the wallet atomically. Every input the price
+ * depends on is re-read on the server; nothing the client sends about price,
+ * status or balance is used.
+ */
+export async function createOrder(db: Db, actor: Customer, raw: unknown, idempotencyKey: string | null, client: Client = {}) {
+  if (!idempotencyKey || !ORDER_KEY.test(idempotencyKey)) throw new AppError("VALIDATION_FAILED", "A request key is required. Please refresh and try again.", { details: { field: "idempotencyKey" } });
+  const input = createOrderSchema.parse(raw);
+  const requestHash = orderRequestHash(input);
+
+  const replay = async () => {
+    const [row] = await db.select().from(orders).where(and(eq(orders.customerId, actor.customerId), eq(orders.idempotencyKey, idempotencyKey))).limit(1);
+    if (!row) return null;
+    if (row.requestHash !== requestHash) throw errors.idempotencyConflict();
+    return { order: (await getOwnOrder(db, actor.customerId, row.publicRef))!, replayed: true };
+  };
+  const earlier = await replay();
+  if (earlier) return earlier;
+
+  const prepared = await prepareOrder(db, actor, input);
+  const created = await db.transaction((tx) => insertChargedOrder(tx as unknown as Db, actor, prepared, { idempotencyKey, requestHash }, client));
   if (!created) return (await replay())!;
   return { order: (await getOwnOrder(db, actor.customerId, created.publicRef))!, replayed: false };
 }

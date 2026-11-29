@@ -33,6 +33,13 @@ const secret32 = z
 
 const bool = z.enum(["true", "false"]).transform((v) => v === "true");
 
+/** A comma-separated list of https:// URLs (read-only blockchain endpoints). */
+const httpsList = z
+  .string()
+  .trim()
+  .transform((v) => v.split(",").map((u) => u.trim()).filter(Boolean))
+  .refine((list) => list.length > 0 && list.length <= 5 && list.every((u) => { try { return new URL(u).protocol === "https:"; } catch { return false; } }), "must be 1–5 comma-separated https:// URLs");
+
 export const envSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -83,6 +90,26 @@ export const envSchema = z
     PAYMENTS_BANK_ACCOUNT: z.string().trim().min(4).max(40).optional(),
     /** SWIFT/BIC, sort code or routing number (optional). */
     PAYMENTS_BANK_ROUTING: z.string().trim().min(3).max(40).optional(),
+
+    /**
+     * Manual cryptocurrency payments (PAY-CRYPTO-01). Off unless the operator turns it on; even then each of the
+     * five receiving wallets must be confirmed by a second staff member and have its ownership verified before it
+     * can be enabled (database CHECK). The deploy preflight refuses this while the commerce lock is on.
+     */
+    PAYMENTS_CRYPTO_ENABLED: bool.default(false),
+    /** How long a quoted exchange rate holds, in minutes. */
+    PAYMENTS_CRYPTO_QUOTE_MINUTES: z.coerce.number().int().min(5).max(120).default(30),
+    /** How long after the quote a customer may still submit their transaction hash, in hours. */
+    PAYMENTS_CRYPTO_SUBMIT_HOURS: z.coerce.number().int().min(1).max(72).default(24),
+    /** Independent price sources that must agree before a rate is quoted. */
+    PAYMENTS_CRYPTO_MIN_RATE_SOURCES: z.coerce.number().int().min(1).max(3).default(2),
+    /** Read-only blockchain endpoints (comma-separated https URLs, tried in order). Public defaults need no key. */
+    PAYMENTS_CRYPTO_ETH_RPC_URLS: blank(httpsList.prefault("https://ethereum-rpc.publicnode.com,https://eth.llamarpc.com")),
+    PAYMENTS_CRYPTO_BSC_RPC_URLS: blank(httpsList.prefault("https://bsc-rpc.publicnode.com,https://bsc-dataseed.bnbchain.org")),
+    PAYMENTS_CRYPTO_TRON_API_URLS: blank(httpsList.prefault("https://api.trongrid.io")),
+    PAYMENTS_CRYPTO_BTC_API_URLS: blank(httpsList.prefault("https://mempool.space/api,https://blockstream.info/api")),
+    /** Local QA only: fixed rates and fixture blockchain lookups (`npm run dev:crypto-preview`). Refused unless APP_ENV=development. */
+    PAYMENTS_CRYPTO_PREVIEW_FIXTURES: bool.default(false),
 
     /**
      * When completed orders become earned revenue (decision D5). `deferred` (the
@@ -183,6 +210,8 @@ export const envSchema = z
     }
     if ((e.AI_PRICE_INPUT_PER_MTOK === undefined) !== (e.AI_PRICE_OUTPUT_PER_MTOK === undefined))
       ctx.addIssue({ code: "custom", path: ["AI_PRICE_OUTPUT_PER_MTOK"], message: "AI_PRICE_INPUT_PER_MTOK and AI_PRICE_OUTPUT_PER_MTOK must be set together" });
+    if (e.PAYMENTS_CRYPTO_PREVIEW_FIXTURES && appEnv !== "development")
+      ctx.addIssue({ code: "custom", path: ["PAYMENTS_CRYPTO_PREVIEW_FIXTURES"], message: "is for local development previews only" });
     if (e.PAYMENTS_BANK_ENABLED) {
       for (const k of ["PAYMENTS_BANK_ACCOUNT_NAME", "PAYMENTS_BANK_NAME", "PAYMENTS_BANK_ACCOUNT"] as const)
         if (!e[k]) ctx.addIssue({ code: "custom", path: [k], message: "is required when PAYMENTS_BANK_ENABLED=true" });

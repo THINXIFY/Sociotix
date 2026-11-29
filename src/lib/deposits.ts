@@ -42,7 +42,7 @@ export interface MethodReadiness {
   configured: boolean;
   /** Customers may create deposit requests with this method. */
   acceptingRequests: boolean;
-  verification: { kind: "bank_statement_review" | "processor_webhook"; available: boolean; description: string };
+  verification: { kind: "bank_statement_review" | "blockchain_review" | "processor_webhook"; available: boolean; description: string };
   currencies: "USD"[];
   /** Networks a configured crypto processor supports (none until one is approved). */
   networks: string[];
