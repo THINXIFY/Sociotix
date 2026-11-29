@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { BadgeCheck, Ban, Check, ChevronDown, CircleAlert, CircleCheck, Clock3, Copy, ExternalLink, KeyRound, Power, RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, TriangleAlert, Wallet, X } from "lucide-react";
+import { BadgeCheck, Ban, Check, ChevronDown, CircleAlert, CircleCheck, Clock3, Copy, CreditCard, ExternalLink, KeyRound, Landmark, Lock, Power, RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, TriangleAlert, Wallet, X } from "lucide-react";
 import { CryptoNetworkBadge, CryptoStageBadge } from "@/components/dashboard/crypto-checkout";
 import { Pagination } from "@/components/dashboard/shared";
 import { CryptoIcon } from "@/components/dashboard/wallet-ui";
@@ -153,10 +153,9 @@ type StageCounts = { review: number; awaiting_payment: number; approved: number;
 type QueueData = { items: Row[]; total: number; pages: number; counts?: StageCounts; approvedCents?: number };
 type OptionsData = { switchedOn: boolean; envOn?: boolean; suspended?: boolean; options: OptionView[]; can: Can };
 
-const TABS: { id: Tab; label: string; short: string }[] = [
+const TABS: { id: Exclude<Tab, "wallets">; label: string; short: string }[] = [
   { id: "crypto", label: "Crypto payments", short: "Payments" },
   { id: "held", label: "Held funds", short: "Held" },
-  { id: "wallets", label: "Wallets & settings", short: "Wallets" },
   { id: "ledger", label: "Deposits & reconciliation", short: "Ledger" },
 ];
 
@@ -169,7 +168,7 @@ export function PaymentsWorkspace({ ledger }: { ledger: React.ReactNode }) {
   const pathname = usePathname();
   const [tab, setTab] = React.useState<Tab>(() => {
     const t = params.get("tab");
-    if (t === "held" || t === "wallets" || t === "ledger") return t;
+    if (t === "held" || t === "ledger") return t;
     // Older links (reports, Overview) point at a deposit or a deposit status: that's the ledger tab.
     return params.get("deposit") || params.get("status") ? "ledger" : "crypto";
   });
@@ -183,7 +182,7 @@ export function PaymentsWorkspace({ ledger }: { ledger: React.ReactNode }) {
   // The tab lives in the URL, so a link (and a refresh) opens the same place.
   React.useEffect(() => {
     const u = new URLSearchParams(window.location.search);
-    if (tab === "crypto") u.delete("tab");
+    if (tab === "crypto" || tab === "wallets") u.delete("tab");
     else u.set("tab", tab);
     const qs = u.toString();
     window.history.replaceState(null, "", qs ? `${pathname}?${qs}` : pathname);
@@ -192,16 +191,26 @@ export function PaymentsWorkspace({ ledger }: { ledger: React.ReactNode }) {
   const c = totals.data?.counts;
   const live = options.data?.options.filter((o) => o.live).length ?? 0;
   const go = (t: Tab, s?: string) => {
+    // Payment methods are always on screen: jump to them; everything else is a tab below.
+    if (t === "wallets") return document.getElementById("payment-methods")?.scrollIntoView({ behavior: "smooth", block: "start" });
     setTab(t);
     if (s) setStage(s);
+    requestAnimationFrame(() => document.getElementById("payment-lists")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
+  // Links to ?tab=wallets (older pages) scroll to the methods once they've loaded.
+  const wantMethods = React.useRef(params.get("tab") === "wallets");
+  React.useEffect(() => {
+    if (!wantMethods.current || !options.data) return;
+    wantMethods.current = false;
+    requestAnimationFrame(() => document.getElementById("payment-methods")?.scrollIntoView({ block: "start" }));
+  }, [options.data]);
   const tiles: { label: string; value: string | null; note: string; tone?: "attention" | "ok"; onClick: () => void }[] = [
     { label: "Needs review", value: c ? String(c.review) : null, note: "Submitted, waiting for verification", tone: c?.review ? "attention" : undefined, onClick: () => go("crypto", "review") },
     { label: "Awaiting payment", value: c ? String(c.awaiting_payment) : null, note: "Quoted, no transaction yet", onClick: () => go("crypto", "awaiting_payment") },
     { label: "Approved", value: c ? String(c.approved) : null, note: totals.data ? `${cents(totals.data.approvedCents ?? 0)} credited` : "", tone: "ok", onClick: () => go("crypto", "approved") },
     { label: "Rejected", value: c ? String(c.rejected) : null, note: "Nothing credited", onClick: () => go("crypto", "rejected") },
     { label: "Held funds", value: held.data ? String(held.data.open.count) : null, note: held.data ? `${cents(held.data.open.usdCents)} to return or credit` : "", tone: held.data?.open.count ? "attention" : undefined, onClick: () => go("held") },
-    { label: "Wallets live", value: options.data ? `${live}/${options.data.options.length}` : null, note: options.data?.switchedOn ? "Shown to customers" : "Crypto is switched off", tone: options.data && (!options.data.switchedOn || !live) ? "attention" : "ok", onClick: () => go("wallets") },
+    { label: "Payment methods ON", value: options.data ? `${live} of ${options.data.options.length + 3}` : null, note: options.data?.switchedOn ? "Crypto networks; bank, card, PayPal off" : "Crypto is switched off on the server", tone: options.data && (!options.data.switchedOn || !live) ? "attention" : "ok", onClick: () => go("wallets") },
   ];
 
   return (
@@ -265,7 +274,12 @@ export function PaymentsWorkspace({ ledger }: { ledger: React.ReactNode }) {
         ))}
       </ul>
 
-      <div role="tablist" aria-label="Payments" className="no-scrollbar mt-6 flex gap-1 overflow-x-auto rounded-2xl border bg-card p-1 sm:inline-flex sm:rounded-full">
+      <Wallets state={options} />
+
+      <h2 id="payment-lists" className="mt-8 scroll-mt-24 font-heading text-lg font-bold">
+        Payments
+      </h2>
+      <div role="tablist" aria-label="Payments" className="no-scrollbar mt-3 flex gap-1 overflow-x-auto rounded-2xl border bg-card p-1 sm:inline-flex sm:rounded-full">
         {TABS.map((t) => (
           <button key={t.id} role="tab" type="button" aria-selected={tab === t.id} onClick={() => setTab(t.id)} className={cn("h-9 shrink-0 rounded-xl px-3.5 text-sm font-semibold whitespace-nowrap transition-colors sm:rounded-full sm:px-4", tab === t.id ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}>
             <span className="sm:hidden">{t.short}</span>
@@ -276,7 +290,7 @@ export function PaymentsWorkspace({ ledger }: { ledger: React.ReactNode }) {
         ))}
       </div>
 
-      {tab === "crypto" ? <Queue can={can} stage={stage} setStage={setStage} onChanged={() => setVersion((v) => v + 1)} /> : tab === "held" ? <HeldFunds can={can} /> : tab === "wallets" ? <Wallets state={options} /> : <div className="mt-4">{ledger}</div>}
+      {tab === "held" ? <HeldFunds can={can} /> : tab === "ledger" ? <div className="mt-4">{ledger}</div> : <Queue can={can} stage={stage} setStage={setStage} onChanged={() => setVersion((v) => v + 1)} />}
     </div>
   );
 }
@@ -1015,7 +1029,7 @@ function Wallets({ state }: { state: ReturnType<typeof useJson<OptionsState>> })
   if (state.error)
     return (
       <Card role="alert" className="mt-4 px-6 py-12 text-center">
-        <p className="font-semibold">Wallets didn&apos;t load</p>
+        <p className="font-semibold">Payment methods didn&apos;t load</p>
         <p className="mt-1 text-sm text-muted-foreground">{state.error}</p>
         <button type="button" onClick={state.reload} className={cn(outlineBtn, "mt-4")}>
           <RotateCcw className="size-4" aria-hidden /> Try again
@@ -1024,10 +1038,9 @@ function Wallets({ state }: { state: ReturnType<typeof useJson<OptionsState>> })
     );
   if (!state.data)
     return (
-      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2" aria-label="Loading wallets">
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="h-44 animate-pulse rounded-2xl bg-muted motion-reduce:animate-none" />
-        ))}
+      <div className="mt-6 space-y-2" aria-label="Loading payment methods">
+        <div className="h-6 w-44 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+        <div className="h-80 animate-pulse rounded-2xl bg-muted motion-reduce:animate-none" />
       </div>
     );
   const { options, can, switchedOn } = state.data;
@@ -1037,56 +1050,80 @@ function Wallets({ state }: { state: ReturnType<typeof useJson<OptionsState>> })
   const update = (next: Omit<OptionsState, "can">) => state.set({ ...state.data!, ...next, can });
 
   return (
-    <>
-      <Card className="mt-4 overflow-hidden">
-        <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:p-6">
-          <span className={cn("grid size-12 shrink-0 place-items-center rounded-2xl", live ? "bg-ok-soft text-ok" : "bg-soon-soft text-soon")} aria-hidden>
-            {live ? <CircleCheck className="size-6" /> : <Wallet className="size-6" />}
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="font-heading text-lg font-bold">
-              {live === options.length ? "All wallets are live" : live ? `${live} of ${options.length} wallets are live` : "No wallet is live yet"}
-            </p>
-            <p className="text-sm text-muted-foreground">
-              {!switchedOn
-                ? "Crypto payments are switched off or suspended, so customers can't pay even with a wallet turned on. Check Launch controls."
-                : live === options.length
-                  ? "Customers can pay with every network below. Turn any wallet off with its switch."
-                  : "Customers see a wallet only when it's turned on. Turning one on takes a minute."}
-            </p>
-          </div>
-          {fullAccess && off.length ? (
-            <button type="button" onClick={() => setSetup(off.map((o) => o.id))} className={cn(primaryBtn, "h-11 shrink-0 justify-center px-5")}>
-              <Power className="size-4" aria-hidden /> Turn on {off.length === 1 ? "1 wallet" : `${off.length} wallets`}
-            </button>
-          ) : null}
+    <section id="payment-methods" aria-labelledby="pm-h" className="mt-6 scroll-mt-24">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h2 id="pm-h" className="font-heading text-lg font-bold">
+            Payment methods
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {!switchedOn
+              ? "Crypto is switched off on the server, so customers see no method yet, even ones that are ON here."
+              : live
+                ? `${live} ON for customers. Use the switch to turn a method on or off, and Manage for its address and limits.`
+                : "Nothing is ON yet. Turn on the methods customers should see."}
+          </p>
         </div>
-        {/* A one-line picture of all five. */}
-        <ul className="grid grid-cols-2 divide-x divide-y border-t sm:grid-cols-5 sm:divide-y-0">
-          {options.map((o) => (
-            <li key={o.id} className="flex items-center gap-2 px-4 py-3">
-              <CryptoIcon symbol={o.asset} chain={CRYPTO_OPTIONS[o.id].chain} className="size-7" />
-              <span className="min-w-0">
-                <span className="block truncate text-sm font-semibold">{o.asset}</span>
-                <span className={cn("block text-xs font-semibold", o.live ? "text-ok" : "text-muted-foreground")}>{o.live ? "Live" : o.enabled ? "On · payments off" : "Off"}</span>
-              </span>
-            </li>
-          ))}
-        </ul>
-      </Card>
-
-      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {options.map((o) => (
-          <WalletCard key={`${o.id}-${o.address}-${o.enabled}-${Boolean(o.confirmed)}-${Boolean(o.ownership)}`} o={o} can={can} fullAccess={fullAccess} onSetup={() => setSetup([o.id])} onChanged={update} />
-        ))}
+        {fullAccess && off.length ? (
+          <button type="button" onClick={() => setSetup(off.map((o) => o.id))} className={cn(primaryBtn, "shrink-0")}>
+            <Power className="size-4" aria-hidden /> Turn on {off.length === 1 ? "1 method" : `all ${off.length}`}
+          </button>
+        ) : null}
       </div>
 
-      <p className="mt-4 flex max-w-3xl gap-2 text-xs text-muted-foreground">
-        <ShieldCheck className="mt-px size-4 shrink-0" aria-hidden />
-        Every change is recorded under your name. Changing an address switches that wallet off until a different staff member confirms the new one. Bank transfers, cards and PayPal stay off.
+      <Card className="mt-3 overflow-hidden">
+        <p className="border-b bg-muted/40 px-4 py-2 text-[0.68rem] font-bold tracking-wider text-muted-foreground uppercase sm:px-5">Cryptocurrency · each network is its own method</p>
+        <ul className="divide-y" aria-label="Crypto payment methods">
+          {options.map((o) => (
+            <WalletCard key={`${o.id}-${o.address}-${o.enabled}-${Boolean(o.confirmed)}-${Boolean(o.ownership)}`} o={o} can={can} fullAccess={fullAccess} onSetup={() => setSetup([o.id])} onChanged={update} />
+          ))}
+        </ul>
+        <OtherMethods />
+      </Card>
+
+      <p className="mt-2.5 flex gap-2 text-xs text-muted-foreground">
+        <ShieldCheck className="mt-px size-3.5 shrink-0" aria-hidden />
+        Every change is recorded under your name. Changing an address switches that method off until a different staff member confirms the new one.
       </p>
 
       {setup ? <SetupDialog options={options} initial={setup} onClose={() => setSetup(null)} onDone={update} /> : null}
+    </section>
+  );
+}
+
+const OTHER_ICON: Record<string, typeof Wallet> = { bank: Landmark, card: CreditCard, paypal: Wallet };
+
+/** Bank transfer, cards and PayPal, with their status. They can't be switched on here (no approved processor). */
+function OtherMethods() {
+  const methods = useJson<{ methods: { id: string; name: string; acceptingRequests: boolean; blockers: string[] }[] }>("/api/admin/payments/summary");
+  if (!methods.data) return null;
+  const others = methods.data.methods.filter((m) => m.id !== "crypto");
+  return (
+    <>
+      <p className="border-y bg-muted/40 px-4 py-2 text-[0.68rem] font-bold tracking-wider text-muted-foreground uppercase sm:px-5">Other methods · kept off until a payment processor is approved</p>
+      <ul className="divide-y" aria-label="Other payment methods">
+        {others.map((m) => {
+          const Icon = OTHER_ICON[m.id] ?? Wallet;
+          return (
+            <li key={m.id} className="flex items-center gap-3 px-4 py-3.5 sm:px-5">
+              <span className="grid size-10 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground" aria-hidden>
+                <Icon className="size-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="font-heading text-[0.98rem] font-bold">{m.name}</p>
+                <p className="truncate text-xs text-muted-foreground">{m.acceptingRequests ? "Customers can pay with this." : (m.blockers[m.blockers.length - 1] ?? "Not available.")}</p>
+              </div>
+              <span className={cn("hidden shrink-0 rounded-full px-2.5 py-1 text-xs font-bold sm:inline", m.acceptingRequests ? "bg-ok-soft text-ok" : "bg-muted text-muted-foreground")}>{m.acceptingRequests ? "ON" : "OFF"}</span>
+              <span role="switch" aria-checked={m.acceptingRequests} aria-disabled="true" aria-label={`${m.name}: ${m.acceptingRequests ? "on" : "off"}, can't be changed here`} title="Needs an approved payment processor" className={cn("relative h-7 w-12 shrink-0 cursor-not-allowed rounded-full opacity-50", m.acceptingRequests ? "bg-ok" : "bg-muted-foreground/30")}>
+                <span className={cn("absolute top-1 left-1 size-5 rounded-full bg-white shadow", m.acceptingRequests && "translate-x-5")} />
+              </span>
+              <span className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-full border border-dashed px-3 text-xs font-semibold text-muted-foreground">
+                <Lock className="size-3.5" aria-hidden /> <span className="hidden sm:inline">Locked</span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
     </>
   );
 }
@@ -1255,6 +1292,7 @@ function WalletCard({ o, can, fullAccess, onSetup, onChanged }: { o: OptionView;
   const [maxUsd, setMaxUsd] = React.useState(String(o.maxCents / 100));
   const [confs, setConfs] = React.useState(String(o.confirmations));
   const ready = Boolean(o.confirmed && o.ownership);
+  const [open, setOpen] = React.useState(false);
   const limitsDirty = minUsd !== String(o.minCents / 100) || maxUsd !== String(o.maxCents / 100) || confs !== String(o.confirmations);
 
   const send = async (path: string, body: object, ok?: string) => {
@@ -1284,59 +1322,40 @@ function WalletCard({ o, can, fullAccess, onSetup, onChanged }: { o: OptionView;
   const switchable = o.enabled ? can.manage : (ready && can.manage) || (fullAccess && canQuickSetup(o));
 
   return (
-    <Card className={cn("flex flex-col p-4 sm:p-5", o.live && "ring-1 ring-ok/30")}>
-      <div className="flex items-start gap-3">
-        <CryptoIcon symbol={o.asset} chain={CRYPTO_OPTIONS[o.id].chain} className="size-11" />
+    <li className={cn("px-4 py-3.5 transition-colors sm:px-5", open && "bg-muted/20")}>
+      <div className="flex items-center gap-3">
+        <CryptoIcon symbol={o.asset} chain={CRYPTO_OPTIONS[o.id].chain} className="size-10 shrink-0" />
         <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-center gap-2 font-heading text-lg font-bold">
+          <p className="flex flex-wrap items-center gap-2 font-heading text-[0.98rem] font-bold">
             {o.asset} <CryptoNetworkBadge option={o} className="text-foreground/70" />
           </p>
-          <p className="text-sm text-muted-foreground">{o.networkLabel}</p>
+          <p className="truncate text-xs text-muted-foreground">
+            {o.networkLabel}
+            <span className="hidden sm:inline">
+              {" "}
+              · {o.address.slice(0, 6)}…{o.address.slice(-4)} · {cents(o.minCents)}–{cents(o.maxCents)}
+            </span>
+          </p>
         </div>
-        <label className={cn("flex shrink-0 items-center gap-2.5", switchable && !busy ? "cursor-pointer" : "cursor-not-allowed opacity-60")}>
-          <span className={cn("text-xs font-bold", o.live ? "text-ok" : "text-muted-foreground")}>{o.live ? "Live" : o.enabled ? "On · payments off" : "Off"}</span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={o.enabled}
-            aria-label={`${o.asset} ${o.networkLabel}: ${o.enabled ? "turn off" : "turn on"}`}
-            disabled={!switchable || busy}
-            onClick={flip}
-            className={cn(
-              "relative h-7 w-12 rounded-full transition-colors focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none",
-              o.enabled ? "bg-ok" : "bg-muted-foreground/30",
-            )}
-          >
-            <span className={cn("absolute top-1 left-1 size-5 rounded-full bg-white shadow transition-transform motion-reduce:transition-none", o.enabled && "translate-x-5")} />
-          </button>
-        </label>
+        <span className={cn("hidden shrink-0 rounded-full px-2.5 py-1 text-xs font-bold sm:inline", o.live ? "bg-ok-soft text-ok" : o.enabled ? "bg-soon-soft text-soon" : "bg-muted text-muted-foreground")}>{o.live ? "ON · live" : o.enabled ? "ON · crypto off on server" : "OFF"}</span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={o.enabled}
+          aria-label={`${o.asset} ${o.networkLabel}: ${o.enabled ? "turn off" : "turn on"}`}
+          title={switchable ? (o.enabled ? "Turn off" : "Turn on") : "Your role can't change this"}
+          disabled={!switchable || busy}
+          onClick={flip}
+          className={cn("relative h-7 w-12 shrink-0 rounded-full transition-colors focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50", o.enabled ? "bg-ok" : "bg-muted-foreground/30")}
+        >
+          <span className={cn("absolute top-1 left-1 size-5 rounded-full bg-white shadow transition-transform motion-reduce:transition-none", o.enabled && "translate-x-5")} />
+        </button>
+        <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-semibold hover:bg-muted focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none">
+          <span className="hidden sm:inline">Manage</span>
+          <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} aria-hidden />
+          <span className="sr-only sm:hidden">Manage {o.asset}</span>
+        </button>
       </div>
-
-      <div className="mt-4 rounded-xl border bg-muted/25 p-3">
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-xs font-semibold text-muted-foreground">Receiving address</p>
-          <span className="flex gap-1.5">
-            <CopyButton value={o.address} />
-            <a href={o.explorerUrl} target="_blank" rel="noopener noreferrer" className="inline-flex h-7 items-center gap-1 rounded-full border bg-card px-2.5 text-xs font-semibold hover:bg-muted">
-              Explorer <ExternalLink className="size-3" aria-hidden />
-            </a>
-          </span>
-        </div>
-        <AddressParts address={o.address} className="mt-1.5 block text-[0.82rem]" />
-      </div>
-
-      <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <span>
-          Limits <b className="text-foreground">{cents(o.minCents)}–{cents(o.maxCents)}</b>
-        </span>
-        <span>
-          <b className="text-foreground">{o.confirmations}</b> confirmations
-        </span>
-        <span className={cn("inline-flex items-center gap-1", ready ? "text-ok" : "")}>
-          {ready ? <BadgeCheck className="size-3.5" aria-hidden /> : <Clock3 className="size-3.5" aria-hidden />}
-          {ready ? `Verified by ${o.ownership!.by}` : "Not verified yet"}
-        </span>
-      </p>
 
       {!o.enabled && !ready ? (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-soon-soft/50 px-3 py-2.5">
@@ -1362,12 +1381,32 @@ function WalletCard({ o, can, fullAccess, onSetup, onChanged }: { o: OptionView;
         </p>
       ) : null}
 
-      <details className="group mt-3 border-t pt-3">
-        <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
-          Limits, address and history
-          <ChevronDown className="size-4 transition-transform group-open:rotate-180" aria-hidden />
-        </summary>
-        <div className="mt-3 space-y-3">
+      {open ? (
+        <div className="mt-3 space-y-3 rounded-2xl border bg-card p-3.5 sm:p-4">
+          <div className="rounded-xl border bg-muted/25 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-muted-foreground">Receiving address</p>
+              <span className="flex gap-1.5">
+                <CopyButton value={o.address} />
+                <a href={o.explorerUrl} target="_blank" rel="noopener noreferrer" className="inline-flex h-7 items-center gap-1 rounded-full border bg-card px-2.5 text-xs font-semibold hover:bg-muted">
+                  Explorer <ExternalLink className="size-3" aria-hidden />
+                </a>
+              </span>
+            </div>
+            <AddressParts address={o.address} className="mt-1.5 block text-[0.82rem]" />
+          </div>
+          <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <span>
+              Limits <b className="text-foreground">{cents(o.minCents)}–{cents(o.maxCents)}</b>
+            </span>
+            <span>
+              <b className="text-foreground">{o.confirmations}</b> confirmations
+            </span>
+            <span className={cn("inline-flex items-center gap-1", ready ? "text-ok" : "")}>
+              {ready ? <BadgeCheck className="size-3.5" aria-hidden /> : <Clock3 className="size-3.5" aria-hidden />}
+              {ready ? `Verified by ${o.ownership!.by}` : "Not verified yet"}
+            </span>
+          </p>
           {can.manage ? (
             <div className="space-y-2">
               <div className="grid grid-cols-3 gap-2">
@@ -1467,8 +1506,8 @@ function WalletCard({ o, can, fullAccess, onSetup, onChanged }: { o: OptionView;
             </div>
           ) : null}
         </div>
-      </details>
+      ) : null}
       {dialog}
-    </Card>
+    </li>
   );
 }
