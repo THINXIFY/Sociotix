@@ -97,6 +97,12 @@ export const envSchema = z
      * can be enabled (database CHECK). The deploy preflight refuses this while the commerce lock is on.
      */
     PAYMENTS_CRYPTO_ENABLED: bool.default(false),
+    /**
+     * LAUNCH-01: the commerce lock, as the app sees it. While true (the default) Launch controls refuses to activate
+     * services, open checkout or resume crypto payments. Lift it only together with COMMERCE_LOCK in
+     * /etc/sociotix/deploy.conf, as part of the signed-off launch; the preflight refuses true there with false here.
+     */
+    COMMERCE_LOCK: bool.default(true),
     /** How long a quoted exchange rate holds, in minutes. */
     PAYMENTS_CRYPTO_QUOTE_MINUTES: z.coerce.number().int().min(5).max(120).default(30),
     /** How long after the quote a customer may still submit their transaction hash, in hours. */

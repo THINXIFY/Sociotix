@@ -124,7 +124,7 @@ const GATES = ["policyReviewedAt", "supplierVerifiedAt", "fulfillmentVerifiedAt"
 const setCheckout = (on: boolean) => db.insert(platformSettings).values({ key: "commerce.checkout_enabled", value: on }).onConflictDoUpdate({ target: platformSettings.key, set: { value: on } });
 async function setGates(serviceId: string, gates: readonly (typeof GATES)[number][]) {
   const now = new Date(Date.now() - 60_000);
-  const row = Object.fromEntries(GATES.map((g) => [g, gates.includes(g) ? now : null]));
+  const row = { ...Object.fromEntries(GATES.map((g) => [g, gates.includes(g) ? now : null])), activatedAt: gates.length === GATES.length ? now : null };
   await db.insert(serviceEligibility).values({ serviceId, ...row }).onConflictDoUpdate({ target: serviceEligibility.serviceId, set: row });
 }
 async function publishPrice(p: { id: string; micros: number; min: number; max: number }) {

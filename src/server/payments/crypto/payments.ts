@@ -150,7 +150,7 @@ export async function cryptoAvailability(db: Executor): Promise<CryptoAvailabili
   })();
   const options = await availableOptions(db).catch(() => []);
   const checkoutOpen = await checkoutEnabled(db).catch(() => false);
-  const reason = !cryptoSwitchedOn()
+  const reason = !(await cryptoSwitchedOn(db).catch(() => false))
     ? "Crypto payments aren't open yet. Nothing can be charged."
     : !options.length
       ? "No crypto wallet is available right now."
@@ -187,7 +187,7 @@ export async function createCryptoPayment(db: Db, actor: Actor, raw: unknown, id
   const earlier = await existing();
   if (earlier) return earlier;
 
-  if (!cryptoSwitchedOn()) throw new AppError("FEATURE_DISABLED", "Crypto payments aren't open yet. Nothing has been charged.");
+  if (!(await cryptoSwitchedOn(db))) throw new AppError("FEATURE_DISABLED", "Crypto payments aren't open yet. Nothing has been charged.");
   const env = getEnv();
   const [option] = (await availableOptions(db)).filter((o) => o.id === input.optionId);
   if (!option) throw new AppError("FEATURE_DISABLED", "That payment option isn't available right now.", { details: { field: "optionId" } });
@@ -523,7 +523,7 @@ export async function getCryptoForStaff(db: Executor, reference: string, viewerU
     if (self) blockers.push("You recorded this payment, so a different staff member must approve it.");
   } else if (d.status === "credited") next = { id: "none", label: "Approved", explain: "Verified on the blockchain by two staff members and credited." };
   else if (d.status === "rejected") next = { id: "none", label: "Rejected", explain: "Rejected. The customer sees the reason; nothing was credited." };
-  if (!cryptoSwitchedOn() && (next.id === "record" || next.id === "approve")) blockers.push("Crypto payments are switched off for this deployment, so payments can't be verified or credited.");
+  if (!(await cryptoSwitchedOn(db)) && (next.id === "record" || next.id === "approve")) blockers.push("Crypto payments are switched off or suspended, so payments can't be verified or credited.");
   if (sameTx.length) blockers.push(`The same transaction hash is also claimed on ${sameTx.map((s) => s.ref).join(", ")}. Only one payment can ever use it.`);
   const intent = p.orderIntent as OrderIntent | null;
   const orderRef = row.orderRef;
@@ -614,7 +614,7 @@ const summary = (a: Assessment) => ({
 export async function recordCryptoPayment(db: Db, staff: Staff, reference: string, raw: unknown, client: Client = {}) {
   const input = reviewSchema.parse(raw);
   if (input.note && SENSITIVE.test(input.note)) throw new AppError("VALIDATION_FAILED", "Notes can't contain passwords, keys or seed phrases.", { details: { field: "note" } });
-  if (!cryptoSwitchedOn()) throw new AppError("FEATURE_DISABLED", "Crypto payments are switched off for this deployment.");
+  if (!(await cryptoSwitchedOn(db))) throw new AppError("FEATURE_DISABLED", "Crypto payments are switched off or suspended in Launch controls.");
   const assessment = await checkCryptoPayment(db, staff, reference);
   requireClean(assessment, input.acknowledge);
   try {
@@ -645,7 +645,7 @@ export async function approveCryptoPayment(db: Db, staff: Staff, reference: stri
   const pre = await loadForStaff(db, reference);
   if (!pre) throw errors.notFound("That payment");
   if (pre.d.status === "credited") return { approved: true, replayed: true, orderOutcome: pre.p.orderOutcome };
-  if (!cryptoSwitchedOn()) throw new AppError("FEATURE_DISABLED", "Crypto payments are switched off for this deployment.");
+  if (!(await cryptoSwitchedOn(db))) throw new AppError("FEATURE_DISABLED", "Crypto payments are switched off or suspended in Launch controls.");
   if (pre.d.status !== "under_review") throw errors.conflict("Verify and record the payment (review 1 of 2) before approving.");
   const assessment = await checkCryptoPayment(db, staff, reference);
   requireClean(assessment, input.acknowledge);

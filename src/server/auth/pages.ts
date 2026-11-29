@@ -64,6 +64,8 @@ export const SECTION_MODULE: Record<string, Module> = {
   overview: "overview",
   orders: "orders",
   services: "services",
+  // LAUNCH-01: anyone who can see services can see launch readiness; every action checks its own permission.
+  launch: "services",
   customers: "customers",
   payments: "payments",
   providers: "providers",

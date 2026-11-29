@@ -52,6 +52,8 @@ const previewEnv = (url: URL) => ({
   APP_ENV: "development",
   DEMO_MODE: "false",
   PAYMENTS_CRYPTO_ENABLED: "true",
+  // The preview database plays the launched state (commerce lock lifted); it never touches a real environment.
+  COMMERCE_LOCK: "false",
   PAYMENTS_CRYPTO_PREVIEW_FIXTURES: "true",
   SOCIOTIX_DIST_DIR: ".next-crypto-preview",
 });
@@ -107,9 +109,9 @@ async function build() {
     await db.insert(platformSettings).values({ key: "commerce.checkout_enabled", value: true }).onConflictDoUpdate({ target: platformSettings.key, set: { value: true } });
     const now = new Date(Date.now() - 60_000);
     await db.insert(servicePriceVersions).values({ serviceId: "instagram-followers", pricingModel: "per1000", costMicros: 1, priceMicros: 2_500_000, minQty: 100, maxQty: 100_000, effectiveFrom: now });
-    await db.insert(serviceEligibility).values({ serviceId: "instagram-followers", policyReviewedAt: now, supplierVerifiedAt: now, fulfillmentVerifiedAt: now, paymentAcceptedAt: now, legalReviewedAt: now, technicalReadyAt: now }).onConflictDoUpdate({
+    await db.insert(serviceEligibility).values({ serviceId: "instagram-followers", policyReviewedAt: now, supplierVerifiedAt: now, fulfillmentVerifiedAt: now, paymentAcceptedAt: now, legalReviewedAt: now, technicalReadyAt: now, activatedAt: now, activatedBy: owner.userId }).onConflictDoUpdate({
       target: serviceEligibility.serviceId,
-      set: { policyReviewedAt: now, supplierVerifiedAt: now, fulfillmentVerifiedAt: now, paymentAcceptedAt: now, legalReviewedAt: now, technicalReadyAt: now },
+      set: { policyReviewedAt: now, supplierVerifiedAt: now, fulfillmentVerifiedAt: now, paymentAcceptedAt: now, legalReviewedAt: now, technicalReadyAt: now, activatedAt: now, activatedBy: owner.userId },
     });
 
     const chain: Record<string, { chain: string; to: string; receivedBase: string; confirmations: number; blockTime: string; otherAsset?: boolean }> = {};

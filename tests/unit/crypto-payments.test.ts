@@ -251,4 +251,15 @@ describe("launch lock", () => {
     expect(() => envSchema.parse({ ...base, PAYMENTS_CRYPTO_PREVIEW_FIXTURES: "true" })).toThrow(/local development previews only/);
     expect(envSchema.parse({ ...base, APP_ENV: "development", NODE_ENV: "development", PAYMENTS_CRYPTO_PREVIEW_FIXTURES: "true" }).PAYMENTS_CRYPTO_PREVIEW_FIXTURES).toBe(true);
   });
+
+  it("LAUNCH-01: the app's commerce lock is on by default and must match deploy.conf", () => {
+    const base = { APP_ENV: "test", NODE_ENV: "test", DATABASE_URL: "postgres://u:p@localhost/sv_test" };
+    const locks = { submissions: false, refunds: false, adjustments: false, financialOperations: false };
+    expect(envSchema.parse(base).COMMERCE_LOCK).toBe(true);
+    const lifted = envSchema.parse({ ...base, COMMERCE_LOCK: "false" });
+    expect(lifted.COMMERCE_LOCK).toBe(false);
+    expect(launchLockViolations(lifted, locks, { commerceLock: true }).join()).toMatch(/COMMERCE_LOCK in the env file must stay true/);
+    expect(launchLockViolations(lifted, locks, { commerceLock: false }).some((v) => v.includes("COMMERCE_LOCK"))).toBe(false);
+    expect(() => envSchema.parse({ ...base, COMMERCE_LOCK: "off" })).toThrow();
+  });
 });

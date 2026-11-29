@@ -73,6 +73,7 @@ const SV_CODES: Record<string, () => AppError> = {
   SV012: () => errors.conflict("A mapping can only be active for a fully eligible service on an enabled, reviewed provider."),
   SV013: () => errors.conflict("This fulfilment attempt can't change that way."),
   SV014: () => errors.conflict("Referral rewards aren't enabled. Qualification and reward activation need approved rules first."),
+  SV016: () => errors.conflict("This launch decision is final and can't be changed."),
 };
 
 /** Walks `cause` chains (Drizzle wraps driver errors) to find a Postgres error. */

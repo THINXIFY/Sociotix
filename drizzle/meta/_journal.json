@@ -204,6 +204,13 @@
       "when": 1795927000058,
       "tag": "0028_crypto_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1795939791401,
+      "tag": "0029_launch_controls",
+      "breakpoints": true
     }
   ]
 }

@@ -146,7 +146,7 @@ const outlineBtn = "inline-flex h-10 items-center gap-2 rounded-full border px-4
 
 export function CryptoPayments() {
   const [tab, setTab] = React.useState<"queue" | "held" | "wallets">("queue");
-  const options = useJson<{ switchedOn: boolean; options: OptionView[]; can: Can }>("/api/admin/payments/crypto/options");
+  const options = useJson<{ switchedOn: boolean; envOn?: boolean; suspended?: boolean; options: OptionView[]; can: Can }>("/api/admin/payments/crypto/options");
   const can = options.data?.can ?? null;
   return (
     <div className="mx-auto max-w-[96rem] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
@@ -161,7 +161,7 @@ export function CryptoPayments() {
         {options.data ? (
           <span className={cn("inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-bold", options.data.switchedOn ? "bg-lime/25 text-graphite dark:text-lime" : "bg-soon-soft text-soon")}>
             {options.data.switchedOn ? <CircleCheck className="size-3.5" aria-hidden /> : <ShieldAlert className="size-3.5" aria-hidden />}
-            {options.data.switchedOn ? "Switched on for this deployment" : "Switched off (PAYMENTS_CRYPTO_ENABLED=false)"}
+            {options.data.switchedOn ? "Live" : options.data.envOn && options.data.suspended ? "Suspended in Launch controls" : "Switched off (PAYMENTS_CRYPTO_ENABLED=false)"}
           </span>
         ) : null}
       </header>

@@ -9,6 +9,7 @@ import {
   Newspaper,
   Package,
   Plug,
+  Rocket,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -130,6 +131,15 @@ export const ADMIN_SECONDARY: AdminSection[] = [
     built: true,
     icon: BarChart3,
     summary: "Business, customer, order, financial, support, referral and AI reports with CSV export.",
+    planned: [],
+  },
+  {
+    id: "launch",
+    label: "Launch Controls",
+    href: "/admin/launch",
+    built: true,
+    icon: Rocket,
+    summary: "Service approvals and activation, ordering and checkout, crypto activation and emergency suspension, and financial readiness.",
     planned: [],
   },
   {

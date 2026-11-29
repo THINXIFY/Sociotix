@@ -7,6 +7,7 @@ export * from "./ai";
 export * from "./catalog";
 export * from "./commerce";
 export * from "./crypto";
+export * from "./launch";
 export * from "./engagement";
 export * from "./rewards";
 export * from "./benefits";

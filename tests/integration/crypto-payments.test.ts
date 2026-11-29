@@ -116,7 +116,7 @@ const SVC = "facebook-page-likes";
 async function makePurchasable(priceMicros = 2_000_000) {
   const now = new Date(Date.now() - 1_000); // strictly later than any earlier version, so it becomes the current price
   await db.insert(servicePriceVersions).values({ serviceId: SVC, pricingModel: "per1000", costMicros: 1, priceMicros, minQty: 100, maxQty: 100_000, effectiveFrom: now });
-  const gates = { policyReviewedAt: now, supplierVerifiedAt: now, fulfillmentVerifiedAt: now, paymentAcceptedAt: now, legalReviewedAt: now, technicalReadyAt: now };
+  const gates = { policyReviewedAt: now, supplierVerifiedAt: now, fulfillmentVerifiedAt: now, paymentAcceptedAt: now, legalReviewedAt: now, technicalReadyAt: now, activatedAt: now };
   await db.insert(serviceEligibility).values({ serviceId: SVC, ...gates }).onConflictDoUpdate({ target: serviceEligibility.serviceId, set: gates });
 }
 const orderBody = (quantity = 5_000) => ({ serviceId: SVC, quantity, link: "https://facebook.com/example-page", details: {} });

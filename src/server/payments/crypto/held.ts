@@ -331,7 +331,7 @@ export async function listHeldForStaff(db: Executor, raw: z.input<typeof heldQue
   const [totals] = (await db.execute<{ n: string; cents: string; unvalued: string }>(sql`select count(*)::text as n, coalesce(sum(usd_cents), 0)::text as cents, count(*) filter (where usd_cents is null)::text as unvalued from crypto_held_funds where status = 'open'`)).rows;
   return {
     open: { count: Number(totals?.n ?? 0), usdCents: Number(totals?.cents ?? 0), unvalued: Number(totals?.unvalued ?? 0) },
-    switchedOn: cryptoSwitchedOn(),
+    switchedOn: await cryptoSwitchedOn(db),
     items: rows.map((r) => ({
       ...heldView(r.h),
       depositRef: r.depositRef,

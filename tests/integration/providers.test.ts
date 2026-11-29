@@ -76,7 +76,7 @@ async function staff(role = "orders") {
 async function eligible(serviceId: string) {
   const now = new Date(Date.now() - 60_000);
   await db.insert(servicePriceVersions).values({ serviceId, pricingModel: "per1000", costMicros: 1, priceMicros: 2_000_000, minQty: 100, maxQty: 100_000, effectiveFrom: now }).onConflictDoNothing();
-  const gates = { policyReviewedAt: now, supplierVerifiedAt: now, fulfillmentVerifiedAt: now, paymentAcceptedAt: now, legalReviewedAt: now, technicalReadyAt: now };
+  const gates = { policyReviewedAt: now, supplierVerifiedAt: now, fulfillmentVerifiedAt: now, paymentAcceptedAt: now, legalReviewedAt: now, technicalReadyAt: now, activatedAt: now };
   await db.insert(serviceEligibility).values({ serviceId, ...gates }).onConflictDoUpdate({ target: serviceEligibility.serviceId, set: gates });
 }
 

@@ -94,7 +94,7 @@ const setCheckout = (on: boolean) =>
 async function makePurchasable(serviceId: string, priceMicros = 2_000_000, model = "per1000", minQty: number | null = 100, maxQty: number | null = 100_000) {
   const now = new Date(Date.now() - 60_000);
   await db.insert(servicePriceVersions).values({ serviceId, pricingModel: model, costMicros: 1, priceMicros, minQty, maxQty, effectiveFrom: now });
-  const gates = { policyReviewedAt: now, supplierVerifiedAt: now, fulfillmentVerifiedAt: now, paymentAcceptedAt: now, legalReviewedAt: now, technicalReadyAt: now };
+  const gates = { policyReviewedAt: now, supplierVerifiedAt: now, fulfillmentVerifiedAt: now, paymentAcceptedAt: now, legalReviewedAt: now, technicalReadyAt: now, activatedAt: now };
   await db.insert(serviceEligibility).values({ serviceId, ...gates }).onConflictDoUpdate({ target: serviceEligibility.serviceId, set: gates });
 }
 const SVC = "instagram-followers";

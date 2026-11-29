@@ -4,7 +4,7 @@ import { z } from "zod";
 import { CRYPTO_OPTION_IDS, CRYPTO_OPTIONS, type CryptoOptionId, type CryptoOptionPublic, explorerAddressUrl, isCryptoOptionId } from "@/lib/crypto-payments";
 import { audit } from "../../audit";
 import type { Db, Executor } from "../../db/client";
-import { cryptoPaymentOptions, users } from "../../db/schema";
+import { cryptoPaymentOptions, platformSettings, users } from "../../db/schema";
 import { type Env, getEnv } from "../../env";
 import { AppError, errors } from "../../errors";
 import { checkAddress } from "./addresses";
@@ -53,13 +53,30 @@ export function chainEndpoints(env: Env = getEnv()): ChainEndpoints {
   return { ethereum: env.PAYMENTS_CRYPTO_ETH_RPC_URLS, bsc: env.PAYMENTS_CRYPTO_BSC_RPC_URLS, tron: env.PAYMENTS_CRYPTO_TRON_API_URLS, bitcoin: env.PAYMENTS_CRYPTO_BTC_API_URLS };
 }
 
-/** Crypto payments are switched on for this deployment. Invalid configuration means off (fail closed). */
-export function cryptoSwitchedOn(): boolean {
+/** Crypto payments are switched on in this deployment's env file. Invalid configuration means off (fail closed). */
+export function cryptoEnvOn(): boolean {
   try {
     return getEnv().PAYMENTS_CRYPTO_ENABLED;
   } catch {
     return false;
   }
+}
+
+/** LAUNCH-01 emergency suspension (Launch controls): stops crypto payments at once, without a redeploy. */
+export const CRYPTO_SUSPENDED_KEY = "payments.crypto_suspended";
+
+export async function cryptoSuspended(db: Executor): Promise<boolean> {
+  const [row] = await db.select({ value: platformSettings.value }).from(platformSettings).where(eq(platformSettings.key, CRYPTO_SUSPENDED_KEY)).limit(1);
+  return row?.value === true;
+}
+
+/**
+ * Crypto payments are live: switched on for the deployment AND not suspended in Launch controls. Anything unreadable
+ * means off (fail closed). Payments already in progress can still be reviewed, rejected or held while it's off.
+ */
+export async function cryptoSwitchedOn(db: Executor): Promise<boolean> {
+  if (!cryptoEnvOn()) return false;
+  return !(await cryptoSuspended(db).catch(() => true));
 }
 
 export function displayAddress(id: CryptoOptionId, address: string) {
@@ -78,7 +95,7 @@ export async function listOptions(db: Executor) {
 
 /** Options customers can pay with right now (empty when crypto payments are switched off). */
 export async function availableOptions(db: Executor) {
-  if (!cryptoSwitchedOn()) return [];
+  if (!(await cryptoSwitchedOn(db))) return [];
   return (await listOptions(db)).filter((o) => o.enabled && isCryptoOptionId(o.id) && checkAddress(CRYPTO_OPTIONS[o.id], o.address).ok);
 }
 
@@ -98,9 +115,11 @@ async function names(db: Executor, ids: (string | null)[]) {
 export async function optionsForStaff(db: Executor, viewerUserId?: string) {
   const rows = await listOptions(db);
   const who = await names(db, rows.flatMap((r) => [r.addressSetBy, r.addressConfirmedBy, r.ownershipVerifiedBy, r.updatedBy]));
-  const on = cryptoSwitchedOn();
+  const on = await cryptoSwitchedOn(db);
   return {
     switchedOn: on,
+    envOn: cryptoEnvOn(),
+    suspended: await cryptoSuspended(db).catch(() => true),
     options: rows.map((r) => {
       const id = r.id as CryptoOptionId;
       const meta = CRYPTO_OPTIONS[id];

@@ -752,9 +752,9 @@ function Eligibility({ record, onCheck }: { record: ServiceRecord; onCheck: (c: 
                 </p>
                 <p className="mt-0.5 text-xs text-muted-foreground">{i.detail}</p>
               </div>
-              {key ? (
-                <Switch label={live ? i.label : `${i.label} (simulated)`} checked={record.checks[key]} onChange={(v) => onCheck({ [key]: v })} />
-              ) : i.id === "payments" ? (
+              {key && !live ? (
+                <Switch label={`${i.label} (simulated)`} checked={record.checks[key]} onChange={(v) => onCheck({ [key]: v })} />
+              ) : i.id === "payments" && !live ? (
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[0.7rem] font-semibold text-muted-foreground">
                   <Lock className="size-3" aria-hidden /> Locked
                 </span>
@@ -763,19 +763,26 @@ function Eligibility({ record, onCheck }: { record: ServiceRecord; onCheck: (c: 
           );
         })}
       </ul>
-      <p className="text-xs text-muted-foreground">
-        {live
-          ? "Fulfilment and policy confirmations are recorded with your name and the time when you save. Pricing never changes them."
-          : "Fulfilment and policy are simulated confirmations in this demo. Pricing never changes them."}
-      </p>
+      {live ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-secondary/30 px-3.5 py-3">
+          <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">
+            All six approvals (policy, supplier, fulfilment, payment, legal and technical) are recorded with written evidence in Launch controls, and only the owner can activate a service there.
+          </p>
+          <Link href={`/admin/launch?service=${encodeURIComponent(record.id)}`} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border bg-card px-3.5 text-xs font-semibold hover:bg-muted focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none">
+            Open in Launch controls
+          </Link>
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">Fulfilment and policy are simulated confirmations in this demo. Pricing never changes them.</p>
+      )}
       <ToggleRow
         id="svc-purchase"
         title="Enabled for purchase"
         description={
-          ready
-            ? "All checks pass."
-            : live
-              ? "Off until every check passes. Payment-provider approval needs a connected payment provider, so checkout stays off for now."
+          live
+            ? "Managed in Launch controls: on only after all six approvals and the owner's activation."
+            : ready
+              ? "All checks pass."
               : "Off until every check passes. Payment-provider approval needs a connected payment provider, so checkout can't be enabled in this demo."
         }
         checked={false}

@@ -58,7 +58,7 @@ const setCheckout = (on: boolean) => db.insert(platformSettings).values({ key: "
 async function makePurchasable(serviceId: string, priceMicros: number) {
   const now = new Date(Date.now() - 60_000);
   await db.insert(servicePriceVersions).values({ serviceId, pricingModel: "per1000", costMicros: 1, priceMicros, minQty: 100, maxQty: 10_000, effectiveFrom: now });
-  const gates = { policyReviewedAt: now, supplierVerifiedAt: now, fulfillmentVerifiedAt: now, paymentAcceptedAt: now, legalReviewedAt: now, technicalReadyAt: now };
+  const gates = { policyReviewedAt: now, supplierVerifiedAt: now, fulfillmentVerifiedAt: now, paymentAcceptedAt: now, legalReviewedAt: now, technicalReadyAt: now, activatedAt: now };
   await db.insert(serviceEligibility).values({ serviceId, ...gates }).onConflictDoUpdate({ target: serviceEligibility.serviceId, set: gates });
 }
 const counts = async () => (await db.execute<{ o: number; e: number; j: number; l: number }>(sql`select (select count(*) from orders)::int as o, (select count(*) from order_events)::int as e, (select count(*) from journal_entries)::int as j, (select count(*) from journal_lines)::int as l`)).rows[0];

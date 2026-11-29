@@ -77,7 +77,7 @@ describe("controlled fixtures", () => {
     const now = new Date(Date.now() - 60_000);
     await db.insert(platformSettings).values({ key: "commerce.checkout_enabled", value: true }).onConflictDoUpdate({ target: platformSettings.key, set: { value: true } });
     await db.insert(servicePriceVersions).values({ serviceId: SVC, pricingModel: "per1000", costMicros: 1, priceMicros: 2_000_000, minQty: 100, maxQty: 100_000, effectiveFrom: now });
-    const gates = { policyReviewedAt: now, supplierVerifiedAt: now, fulfillmentVerifiedAt: now, paymentAcceptedAt: now, legalReviewedAt: now, technicalReadyAt: now };
+    const gates = { policyReviewedAt: now, supplierVerifiedAt: now, fulfillmentVerifiedAt: now, paymentAcceptedAt: now, legalReviewedAt: now, technicalReadyAt: now, activatedAt: now };
     await db.insert(serviceEligibility).values({ serviceId: SVC, ...gates }).onConflictDoUpdate({ target: serviceEligibility.serviceId, set: gates });
 
     // An old customer 60 days ago makes the previous 7-day window comparable.

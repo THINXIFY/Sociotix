@@ -258,15 +258,16 @@ describe("admin services & pricing", () => {
     expect(await db.select().from(servicePriceVersions).where(eq(servicePriceVersions.serviceId, id))).toHaveLength(after.length);
   });
 
-  it("recording review gates stores who and when, but never makes a service purchasable on its own", async () => {
+  it("the service editor can no longer change approvals: they're recorded in Launch controls, with evidence", async () => {
     const owner = await makeStaff(db, "owner");
     const id = "facebook-page-likes";
     const rec = (await getAdminService(db, id))!;
-    await updateService(db, editor(owner.user.id), id, { ...rec, checks: { fulfillmentVerified: true, policyReviewed: true }, pricing: { model: "per1000", cost: 5, price: 11.9 } }, rec.version);
+    const err = await updateService(db, editor(owner.user.id), id, { ...rec, checks: { fulfillmentVerified: true, policyReviewed: true } }, rec.version).catch((e) => e);
+    expect(err).toBeInstanceOf(AppError);
+    expect(err.code).toBe("VALIDATION_FAILED");
+    expect((await getAdminService(db, id))!.version).toBe(rec.version);
     const [gate] = await db.select().from(serviceEligibility).where(eq(serviceEligibility.serviceId, id));
-    expect(gate.policyReviewedBy).toBe(owner.user.id);
-    expect(gate.fulfillmentVerifiedAt).toBeInstanceOf(Date);
-    expect(gate.paymentAcceptedAt).toBeNull();
+    expect(gate?.policyReviewedAt ?? null).toBeNull();
     const [{ n }] = (await db.execute<{ n: number }>(sql`select count(*)::int as n from purchasable_services where service_id = ${id}`)).rows;
     expect(n).toBe(0);
   });

@@ -6,7 +6,7 @@ import { CATEGORY_FIELDS, CATEGORY_META, type ServiceCategory } from "@/lib/cata
 import { minimumChargeableQuantity } from "@/lib/money";
 import { audit } from "../audit";
 import type { Db, Executor } from "../db/client";
-import { platforms, serviceEligibility, servicePriceVersions, services } from "../db/schema";
+import { launchEvents, platforms, serviceEligibility, servicePriceVersions, services } from "../db/schema";
 import { PRICING_MODEL, SERVICE_CATEGORY } from "../db/schema/enums";
 import { AppError, errors } from "../errors";
 
@@ -283,17 +283,14 @@ async function writePriceVersion(tx: Executor, id: string, r: ServiceInput, user
   return true;
 }
 
-async function writeGates(tx: Executor, id: string, before: AdminServiceRecord | null, r: ServiceInput, userId: string) {
-  const now = new Date();
-  const patch: Partial<typeof serviceEligibility.$inferInsert> = {};
-  if (!before || before.checks.fulfillmentVerified !== r.checks.fulfillmentVerified) Object.assign(patch, r.checks.fulfillmentVerified ? { fulfillmentVerifiedAt: now, fulfillmentVerifiedBy: userId } : { fulfillmentVerifiedAt: null, fulfillmentVerifiedBy: null });
-  if (!before || before.checks.policyReviewed !== r.checks.policyReviewed) Object.assign(patch, r.checks.policyReviewed ? { policyReviewedAt: now, policyReviewedBy: userId } : { policyReviewedAt: null, policyReviewedBy: null });
-  if (!Object.keys(patch).length) return false;
-  await tx
-    .insert(serviceEligibility)
-    .values({ serviceId: id, ...patch })
-    .onConflictDoUpdate({ target: serviceEligibility.serviceId, set: { ...patch, updatedAt: now } });
-  return true;
+/**
+ * LAUNCH-01: approvals are recorded in Launch controls, with written evidence, so the service editor can no longer
+ * change them (it still sends the current values back). A new service starts with none.
+ */
+function refuseGateChanges(before: AdminServiceRecord | null, r: ServiceInput) {
+  const was = before?.checks ?? { fulfillmentVerified: false, policyReviewed: false };
+  if (was.fulfillmentVerified !== r.checks.fulfillmentVerified || was.policyReviewed !== r.checks.policyReviewed)
+    throw fieldError("checks", "Approvals are recorded in Launch controls, with evidence. Nothing was saved.");
 }
 
 /** Updates one service. `expectedVersion` must match, or nothing changes (CONFLICT). */
@@ -305,6 +302,7 @@ export async function updateService(db: Db, editor: Editor, id: string, raw: unk
     const before = await getAdminService(tx, id);
     if (!before) throw errors.notFound("That service");
     if (before.version !== expectedVersion) throw new AppError("CONFLICT", "Someone else changed this service. Reload to see the latest version, then try again.", { details: { currentVersion: before.version } });
+    refuseGateChanges(before, r);
     const priceChanged = pricingDiffers(before, r) && !(before.pricing.price === null && r.pricing.price === null);
     if (priceChanged && !editor.canChangePrices) throw errors.forbidden("change service prices");
     if (priceChanged && before.pricing.price !== null && r.pricing.price === null) throw fieldError("price", "A saved price can't be removed. Hide or archive the service instead.");
@@ -339,7 +337,15 @@ export async function updateService(db: Db, editor: Editor, id: string, raw: unk
     // A limits-only change keeps the same price but still needs a new version: orders read limits from it.
     const limitsChanged = !priceChanged && r.pricing.price !== null && limitsDiffer(before, r);
     const priced = priceChanged || limitsChanged ? await writePriceVersion(tx, id, r, editor.userId) : false;
-    const gates = await writeGates(tx, id, before, r, editor.userId);
+    // An active service whose price changes, or that is hidden, drafted or archived, stops selling until the owner
+    // activates it again in Launch controls.
+    const [elig] = await tx.select({ activatedAt: serviceEligibility.activatedAt }).from(serviceEligibility).where(eq(serviceEligibility.serviceId, id)).for("update").limit(1);
+    const deactivate = elig?.activatedAt && (priced || !r.visible || r.draft || r.archived);
+    if (deactivate) {
+      await tx.update(serviceEligibility).set({ activatedAt: null, activatedBy: null, updatedAt: new Date() }).where(eq(serviceEligibility.serviceId, id));
+      const why = priced ? "its price or limits changed" : r.archived ? "it was archived" : r.draft ? "it was moved to draft" : "it was hidden";
+      await tx.insert(launchEvents).values({ serviceId: id, action: "suspended", note: `Deactivated automatically: ${why} in Services & Pricing. The owner can activate it again in Launch controls.`, actorUserId: editor.userId });
+    }
     const c = editor.client ?? {};
     await audit(tx, {
       actorUserId: editor.userId,
@@ -353,7 +359,7 @@ export async function updateService(db: Db, editor: Editor, id: string, raw: unk
       userAgent: c.userAgent,
     });
     if (priced) await audit(tx, { actorUserId: editor.userId, actorType: "staff", action: "service.price_versioned", targetType: "service", targetId: id, before: before.pricing as unknown as Record<string, unknown>, after: r.pricing as unknown as Record<string, unknown>, ip: c.ip, userAgent: c.userAgent });
-    if (gates) await audit(tx, { actorUserId: editor.userId, actorType: "staff", action: "service.gate_recorded", targetType: "service", targetId: id, before: before.checks, after: r.checks, ip: c.ip, userAgent: c.userAgent });
+    if (deactivate) await audit(tx, { actorUserId: editor.userId, actorType: "staff", action: "launch.service_suspended", targetType: "service", targetId: id, before: { active: true }, after: { active: false }, ip: c.ip, userAgent: c.userAgent });
     return (await getAdminService(tx, id))!;
   });
 }
@@ -362,6 +368,7 @@ export async function updateService(db: Db, editor: Editor, id: string, raw: unk
 export async function createService(db: Db, editor: Editor, raw: unknown): Promise<AdminServiceRecord> {
   const r = serviceInputSchema.parse(raw);
   checkRules(r);
+  refuseGateChanges(null, r);
   if (r.pricing.price !== null && !editor.canChangePrices) throw errors.forbidden("change service prices");
   return db.transaction(async (tx) => {
     const [platform] = await tx.select({ id: platforms.id }).from(platforms).where(eq(platforms.id, r.platformId));
@@ -391,7 +398,6 @@ export async function createService(db: Db, editor: Editor, raw: unknown): Promi
       .returning({ id: services.id });
     if (!inserted.length) throw fieldError("id", "A service with this ID already exists.");
     await tx.insert(serviceEligibility).values({ serviceId: r.id }).onConflictDoNothing();
-    await writeGates(tx, r.id, { checks: { fulfillmentVerified: false, policyReviewed: false } } as AdminServiceRecord, r, editor.userId);
     await writePriceVersion(tx, r.id, r, editor.userId);
     await audit(tx, { actorUserId: editor.userId, actorType: "staff", action: "service.created", targetType: "service", targetId: r.id, after: { name: r.name, visible: r.visible, draft: r.draft }, ip: editor.client?.ip, userAgent: editor.client?.userAgent });
     return (await getAdminService(tx, r.id))!;

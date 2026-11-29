@@ -175,7 +175,7 @@ describe("database safeguards", () => {
     const serviceId = "x-followers";
     const [price] = await db.insert(servicePriceVersions).values({ serviceId, pricingModel: "per1000", costMicros: 9_000_000, priceMicros: 14_200_000, effectiveFrom: new Date(Date.now() - 1000) }).returning();
     const now = new Date();
-    const gates = { policyReviewedAt: now, supplierVerifiedAt: now, fulfillmentVerifiedAt: now, paymentAcceptedAt: now, legalReviewedAt: now, technicalReadyAt: now };
+    const gates = { policyReviewedAt: now, supplierVerifiedAt: now, fulfillmentVerifiedAt: now, paymentAcceptedAt: now, legalReviewedAt: now, technicalReadyAt: now, activatedAt: now };
     await db.update(serviceEligibility).set(gates).where(eq(serviceEligibility.serviceId, serviceId));
     await db.insert(platformSettings).values({ key: "commerce.checkout_enabled", value: true }).onConflictDoUpdate({ target: platformSettings.key, set: { value: true } });
     try {

@@ -1,4 +1,4 @@
-# Crypto payments: production activation (PAY-CRYPTO-02)
+# Crypto payments and ordering: production activation (PAY-CRYPTO-02, LAUNCH-01)
 
 **Who this is for:** the owner and the staff who will operate crypto payments.
 
@@ -16,8 +16,8 @@
 | 3. Second staff member confirms the addresses | ⛔ **Blocker:** needs a second staff account with MFA |
 | 4. Legal and tax review | ⛔ **Blocker:** owner / adviser |
 | 5. Financial controls agreed | ⛔ **Blocker:** owner decision |
-| 6. Services approved (all six checks) and checkout opened | ⛔ **Blocker:** no audited admin screen yet for four of the six checks or for the checkout switch |
-| 7. Commerce lock lifted, crypto switched on | Waits for 2–6 |
+| 6. Services approved (all six checks) in Launch controls | Owner and staff action; the screen exists (LAUNCH-01) |
+| 7. Commerce lock lifted, crypto switched on, services activated, checkout opened | Waits for 2–6 |
 | 8. Live dry run, one small payment per network | Waits for 7 |
 
 ## Stage 0: deploy the code (no activation)
@@ -87,36 +87,52 @@ Without a second staff member, no payment can ever be approved. That's intention
 - [ ] Reconciliation: run the Payments reconciliation daily. Every open held item appears there until it's resolved.
 - [ ] Refunds of credited balances remain **off** (refunds are a separate decision). Crypto that wasn't credited is always handled through Held funds.
 
-## Stage 6: services and checkout (Blocker: needs a screen)
+## Stage 6: service approvals (Launch controls)
 
-- **What's needed:** customers can pay only for services with all six checks recorded (policy, supplier, fulfilment, payment, legal, technical), and only while checkout is open.
-- **What's missing:** Services & Pricing can record two of the six today (fulfilment and policy). There's no admin screen for the other four, or for the checkout switch.
-- **Don't edit the database to get around this.** Doing so bypasses the audit trail.
-- **What's still to build:** a **Launch controls** page, owner-only with re-authentication and audit, to:
-  - record the remaining four checks per service;
-  - open and close checkout.
+Admin → **Launch Controls** → Services. For each service you'll sell, open it and record the six approvals. Each needs written evidence, and your name and the time are recorded.
 
-Until that page exists, crypto **wallet top-ups** can work after Stage 7, but **order payments can't**.
+| Approval | Who can record it |
+|---|---|
+| Platform policy review, Fulfilment tested, Technical readiness | Services: Manage |
+| Supplier verified | Providers: Manage |
+| Payment accepted | Payments: Manage |
+| Legal review | Owner only |
+
+- At least **two different people** must record the six approvals, or the service can't be activated.
+- Approvals can be recorded while the commerce lock is still on. Activation can't.
+- Revoking an approval stops the service selling immediately.
+- Changing a service's price or limits, or hiding, drafting or archiving it, also stops it selling until the owner activates it again.
+
+Also in Launch Controls → Financial readiness, the owner records two sign-offs with evidence:
+- **Legal and tax review** (Stage 4);
+- **Financial controls** (Stage 5).
 
 ## Stage 7: switch on (only after 2–6 are signed off)
 
-1. On the server, as part of the signed launch in `RELEASE_CHECKLIST.md`:
-   - set `COMMERCE_LOCK=false` in `/etc/sociotix/deploy.conf`;
-   - set `PAYMENTS_CRYPTO_ENABLED=true` in `/etc/sociotix/sociotix.env`;
-   - leave `PAYMENTS_BANK_ENABLED=false`.
-   The preflight refuses crypto while the commerce lock is on, and refuses bank transfers always.
-2. Redeploy, which also runs the preflight:
+1. **On the server**, as part of the signed launch in `RELEASE_CHECKLIST.md`:
    ```bash
+   sudoedit /etc/sociotix/deploy.conf      # COMMERCE_LOCK=false
+   sudoedit /etc/sociotix/sociotix.env     # COMMERCE_LOCK=false and PAYMENTS_CRYPTO_ENABLED=true; leave PAYMENTS_BANK_ENABLED=false
    sudo deploy-sociotix --force 2>&1 | tail -8
    ```
-3. In Admin → Receiving wallets → **Limits & availability**, click **Enable this wallet** for each wallet. This works only when the wallet is confirmed and its ownership is verified.
-4. Check that Add Funds → Crypto shows the enabled wallets.
+   - Both `COMMERCE_LOCK` values must change together. The preflight refuses an env file that lifts the lock while deploy.conf keeps it.
+   - It also refuses crypto while the lock is on, and bank transfers always.
+2. **Wallets.** In Admin → Crypto payments → Receiving wallets, click **Enable this wallet** for each wallet. This works only when the wallet is confirmed by a second person and its ownership is verified.
+3. **Services.** In Launch Controls → Services, the owner opens each fully approved service and clicks **Activate**.
+4. **Checkout.** In Launch Controls, the owner clicks **Request opening**. This works only when the blockers list is empty.
+   - A second staff member with Settings: Manage (for example an Administrator) clicks **Approve**.
+   - Checkout opens at that moment, after every blocker is checked again.
+5. **Check:**
+   - Add Funds → Crypto shows the enabled wallets;
+   - New Order shows **Pay with crypto** for the active services.
 
-To switch everything off again at any time, use either:
-- **Switch off** on a wallet card; or
-- `PAYMENTS_CRYPTO_ENABLED=false`, then redeploy.
+**Stopping things (always one step, no second person):**
+- **Close checkout:** Launch Controls → Ordering & checkout → **Close now** (owner or Settings: Manage).
+- **Suspend crypto immediately, without a redeploy:** Launch Controls → **Emergency suspend** (Payments: Manage). Resuming needs the owner's request plus approval by a different person with Approve deposits.
+- **Suspend one service:** open the service → **Suspend**.
+- **Switch crypto off entirely:** `PAYMENTS_CRYPTO_ENABLED=false`, then redeploy.
 
-Payments already in progress can still be reviewed, rejected or held, but nothing new can be created or credited while it's off.
+Payments already in progress can still be reviewed, rejected or held while crypto is suspended or off. Nothing new can be quoted or credited.
 
 ## Stage 8: live dry run
 

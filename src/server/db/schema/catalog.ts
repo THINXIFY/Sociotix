@@ -133,5 +133,16 @@ export const serviceEligibility = pgTable("service_eligibility", {
   legalReviewedBy: uuid("legal_reviewed_by").references(() => users.id, { onDelete: "set null" }),
   technicalReadyAt: ts("technical_ready_at"),
   technicalReadyBy: uuid("technical_ready_by").references(() => users.id, { onDelete: "set null" }),
+  /**
+   * LAUNCH-01: the owner's decision to sell this service, separate from the six approvals. Only possible with all
+   * six recorded (CHECK); revoking any approval clears it (trigger), so a re-approval never silently re-opens sales.
+   */
+  activatedAt: ts("activated_at"),
+  activatedBy: uuid("activated_by").references(() => users.id, { onDelete: "set null" }),
   updatedAt: updatedAt(),
-});
+}, (t) => [
+  check(
+    "service_eligibility_activation_check",
+    sql`${t.activatedAt} is null or (${t.policyReviewedAt} is not null and ${t.supplierVerifiedAt} is not null and ${t.fulfillmentVerifiedAt} is not null and ${t.paymentAcceptedAt} is not null and ${t.legalReviewedAt} is not null and ${t.technicalReadyAt} is not null)`,
+  ),
+]);

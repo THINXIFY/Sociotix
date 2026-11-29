@@ -44,7 +44,7 @@ beforeAll(async () => {
   await db.insert(platformSettings).values({ key: "commerce.checkout_enabled", value: true });
   // $20 per 1,000, so an order's total in cents is exactly twice its quantity.
   await db.insert(servicePriceVersions).values({ serviceId: SERVICE, pricingModel: "per1000", costMicros: 1, priceMicros: 20_000_000, minQty: 100, maxQty: 100_000, effectiveFrom: at });
-  const gates = { policyReviewedAt: at, supplierVerifiedAt: at, fulfillmentVerifiedAt: at, paymentAcceptedAt: at, legalReviewedAt: at, technicalReadyAt: at };
+  const gates = { policyReviewedAt: at, supplierVerifiedAt: at, fulfillmentVerifiedAt: at, paymentAcceptedAt: at, legalReviewedAt: at, technicalReadyAt: at, activatedAt: at };
   await db.insert(serviceEligibility).values({ serviceId: SERVICE, ...gates }).onConflictDoUpdate({ target: serviceEligibility.serviceId, set: gates });
   ops = { userId: (await makeStaff(db, "orders")).user.id };
   // The decisions a real launch needs, made here only for the scratch database.

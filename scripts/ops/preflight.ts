@@ -31,6 +31,7 @@ export function launchLockViolations(env: Env, locks: CodeLocks, opts: { commerc
   if (env.DEMO_MODE) out.push("DEMO_MODE must be false");
   if (env.PAYMENTS_BANK_ENABLED) out.push("PAYMENTS_BANK_ENABLED must stay false until payments are approved");
   if (env.PAYMENTS_CRYPTO_ENABLED && commerceLock) out.push("PAYMENTS_CRYPTO_ENABLED must stay false while the commerce lock is on (lift it only as part of the signed-off launch)");
+  if (!env.COMMERCE_LOCK && commerceLock) out.push("COMMERCE_LOCK in the env file must stay true while the commerce lock in deploy.conf is on (lift both together at the signed-off launch)");
   if (env.PAYMENTS_CRYPTO_PREVIEW_FIXTURES) out.push("PAYMENTS_CRYPTO_PREVIEW_FIXTURES is for local previews only");
   if (env.AI_PROVIDER !== "none" || env.AI_GENERATION_ENABLED || env.AI_ANONYMOUS_ENABLED) out.push("AI_PROVIDER, AI_GENERATION_ENABLED and AI_ANONYMOUS_ENABLED must stay off (AI is postponed)");
   if (env.SOCIAL_PROVIDERS_ENABLED || env.SOCIAL_PUBLISHING_ENABLED) out.push("SOCIAL_PROVIDERS_ENABLED and SOCIAL_PUBLISHING_ENABLED must stay empty (social integrations are postponed)");
@@ -43,7 +44,7 @@ export function launchLockViolations(env: Env, locks: CodeLocks, opts: { commerc
 export function commerceViolations(checkoutEnabled: boolean, purchasable: number): string[] {
   const out: string[] = [];
   if (checkoutEnabled) out.push("public checkout (commerce.checkout_enabled) is on");
-  if (purchasable > 0) out.push(`${purchasable} service(s) are purchasable (all six launch checks recorded)`);
+  if (purchasable > 0) out.push(`${purchasable} service(s) are purchasable (all six launch checks recorded and activated)`);
   return out;
 }
 
