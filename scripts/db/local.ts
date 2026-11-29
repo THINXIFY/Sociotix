@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
-import { resolve } from "node:path";
+import { cpSync, existsSync, mkdirSync, renameSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import EmbeddedPostgres from "embedded-postgres";
 import { Client } from "pg";
 import { describeTarget, fail, loadEnvFiles, requireSafeTarget } from "./shared";
@@ -9,19 +10,42 @@ import { describeTarget, fail, loadEnvFiles, requireSafeTarget } from "./shared"
  * Runs a real PostgreSQL server for local development without Docker or a
  * system install (binaries from the `embedded-postgres` dev dependency).
  * Credentials, port and database name come from DATABASE_URL in .env.local —
- * nothing is hard-coded. Data persists in ./.local/postgres (git-ignored).
+ * nothing is hard-coded. Data persists OUTSIDE the project folder (see DATA_DIR).
  * Press Ctrl+C to stop. If the terminal was closed instead, run
  * `npm run db:local -- --stop` to shut the server down cleanly.
  */
 
-const DATA_DIR = resolve(".local/postgres");
+/**
+ * Where the data lives. Deliberately outside the project: the dev server watches the project folder, and
+ * PostgreSQL writes its files on every query, so a data folder inside it made each page load trigger a refresh,
+ * which ran more queries — an endless reload loop. Override with SOCIOTIX_LOCAL_PG_DIR.
+ */
+const DATA_DIR = resolve(
+  process.env.SOCIOTIX_LOCAL_PG_DIR ||
+    (process.platform === "win32" ? join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "sociotix", "postgres") : join(homedir(), ".local", "share", "sociotix", "postgres")),
+);
+/** The old location (inside the project). Moved once to DATA_DIR, then kept, renamed, as a backup. */
+const LEGACY_DIR = resolve(".local/postgres");
+
+/** One-time move from the old in-project folder. Runs only while the server is stopped. */
+function moveLegacyData() {
+  if (!existsSync(LEGACY_DIR) || existsSync(join(DATA_DIR, "PG_VERSION"))) return;
+  if (existsSync(join(LEGACY_DIR, "postmaster.pid"))) throw new Error(`A server is still running from ${LEGACY_DIR}. Stop it first (Ctrl+C in its terminal).`);
+  console.log(`Moving local database files out of the project folder to ${DATA_DIR} …`);
+  mkdirSync(DATA_DIR, { recursive: true });
+  cpSync(LEGACY_DIR, DATA_DIR, { recursive: true });
+  const backup = `${LEGACY_DIR}-moved-${new Date().toISOString().slice(0, 10)}`;
+  renameSync(LEGACY_DIR, backup);
+  console.log(`✔ Moved. The old copy is kept at ${backup}; delete it once everything works.`);
+}
 
 /** Stops a server left running in DATA_DIR, using the bundled pg_ctl. */
 async function stopOrphan() {
-  if (!existsSync(DATA_DIR)) return console.log("Nothing to stop.");
+  const running = [DATA_DIR, LEGACY_DIR].filter((d) => existsSync(join(d, "postmaster.pid")));
+  if (!running.length) return console.log("Nothing to stop.");
   const os = process.platform === "win32" ? "windows" : process.platform;
   const { pg_ctl } = (await import(`@embedded-postgres/${os}-${process.arch}`)) as { pg_ctl: string };
-  execFileSync(pg_ctl, ["stop", "-D", DATA_DIR, "-m", "fast"], { stdio: "inherit" });
+  for (const d of running) execFileSync(pg_ctl, ["stop", "-D", d, "-m", "fast"], { stdio: "inherit" });
 }
 
 async function main() {
@@ -33,6 +57,7 @@ async function main() {
   const database = url.pathname.replace(/^\//, "");
   if (!user || !password || !database) throw new Error("DATABASE_URL must include a user, password and database name for db:local.");
 
+  moveLegacyData();
   const dir = DATA_DIR;
   mkdirSync(dir, { recursive: true });
   const pg = new EmbeddedPostgres({ databaseDir: dir, user, password, port: Number(url.port || 5432), persistent: true, onLog: () => {} });

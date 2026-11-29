@@ -168,7 +168,7 @@ In development, emails are captured in the in-app dev mailbox instead of being s
 | `npm test` | All tests. Integration tests create and drop their own scratch databases. |
 | `npm run test:unit` / `test:integration` | One test project only |
 | `npm run worker` | Background job worker |
-| `npm run db:local` | Local PostgreSQL in `./.local/postgres` (development only) |
+| `npm run db:local` | Local PostgreSQL, data kept outside the project (`%LOCALAPPDATA%\sociotix\postgres` on Windows) (development only) |
 | `npm run db:generate` | Generate a migration from schema changes |
 | `npm run db:migrate` | Apply pending migrations (idempotent; also the production release step) |
 | `npm run db:seed` / `db:reset` | Reference data / recreate the schema (**local development only**) |

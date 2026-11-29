@@ -65,7 +65,7 @@ The frontend runs exactly as before with **no** backend configuration. Everythin
 | `npm test` | Unit and integration tests | anywhere (integration tests start a throwaway PostgreSQL) |
 | `npm run test:unit` | Pure logic, no database | anywhere |
 | `npm run test:integration` | Real PostgreSQL tests | anywhere |
-| `npm run db:local` | Local PostgreSQL in `./.local/postgres` | APP_ENV development/test, localhost only |
+| `npm run db:local` | Local PostgreSQL, data kept outside the project (`%LOCALAPPDATA%\sociotix\postgres` on Windows) | APP_ENV development/test, localhost only |
 | `npm run db:generate` | Generate a migration from schema changes | dev |
 | `npm run db:migrate` | Apply pending migrations (idempotent) | any environment, including the production release step |
 | `npm run db:seed` | Reference data only (roles, catalog, ledger accounts) | **development/test on localhost only** |
