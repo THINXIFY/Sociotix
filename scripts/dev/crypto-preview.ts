@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Client } from "pg";
 import { CRYPTO_OPTION_IDS, CRYPTO_OPTIONS, type CryptoOptionId } from "@/lib/crypto-payments";
@@ -159,8 +159,12 @@ async function build() {
 
 function serve() {
   const url = previewUrl();
+  // Next.js adds the preview's build folder to tsconfig.json when it starts; put the file back when the preview stops.
+  const tsconfig = readFileSync("tsconfig.json", "utf8");
+  const restore = () => writeFileSync("tsconfig.json", tsconfig);
   const child = spawn(process.platform === "win32" ? "npx.cmd" : "npx", ["next", "dev", "-p", String(PORT)], { env: previewEnv(url), stdio: "inherit", shell: process.platform === "win32" });
-  child.on("exit", (code) => process.exit(code ?? 0));
+  for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => (restore(), child.kill(sig)));
+  child.on("exit", (code) => (restore(), process.exit(code ?? 0)));
 }
 
 if (process.argv.includes("--serve")) serve();
