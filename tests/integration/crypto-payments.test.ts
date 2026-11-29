@@ -778,3 +778,18 @@ describe("one-step wallet setup (admin-friendly)", () => {
     expect((await cryptoAvailability(db)).options.map((o) => o.id)).toEqual(["usdt_trc20"]);
   });
 });
+
+describe("payments workspace list (counts and network filter)", () => {
+  it("counts every stage for the same search, and filters by network", async () => {
+    const all = await listCryptoForStaff(db, { stage: "all", pageSize: 1 });
+    const c = all.counts;
+    expect(c.all).toBe(all.total);
+    expect(c.review + c.awaiting_payment + c.approved + c.rejected + c.closed).toBe(c.all);
+    for (const stage of ["review", "awaiting_payment", "approved", "rejected", "closed"] as const) expect((await listCryptoForStaff(db, { stage, pageSize: 1 })).total, stage).toBe(c[stage]);
+    expect(all.approvedCents).toBeGreaterThan(0);
+    // Every payment in this file used USDT TRC20, so another network is empty and TRC20 is everything.
+    expect((await listCryptoForStaff(db, { stage: "all", option: "btc" })).total).toBe(0);
+    expect((await listCryptoForStaff(db, { stage: "all", option: "usdt_trc20" })).total).toBe(c.all);
+    expect(await codeOf(listCryptoForStaff(db, { stage: "all", option: "doge" as never }))).toBe("ZOD");
+  });
+});

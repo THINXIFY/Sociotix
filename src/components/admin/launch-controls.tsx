@@ -736,7 +736,7 @@ function Payments({ o }: { o: LaunchOverview }) {
             <h2 className="font-heading text-base font-bold">Receiving wallets</h2>
             <p className="text-sm text-muted-foreground">A wallet can be enabled only after a second person confirms its address and ownership is verified.</p>
           </div>
-          <Link href="/admin/payments/crypto" className={outlineBtn}>
+          <Link href="/admin/payments?tab=wallets" className={outlineBtn}>
             Manage wallets <ArrowUpRight className="size-4" aria-hidden />
           </Link>
         </div>
@@ -782,8 +782,8 @@ function Payments({ o }: { o: LaunchOverview }) {
           <p className="mt-1 text-sm text-muted-foreground">
             {o.crypto.held.count ? `${o.crypto.held.count} open item${o.crypto.held.count === 1 ? "" : "s"} (${cents(o.crypto.held.usdCents)} valued) owed to customers.` : "Nothing is being held."}
           </p>
-          <Link href="/admin/payments/crypto" className="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-primary hover:underline">
-            Open crypto payments <ArrowUpRight className="size-3.5" aria-hidden />
+          <Link href="/admin/payments?tab=held" className="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-primary hover:underline">
+            Open held funds <ArrowUpRight className="size-3.5" aria-hidden />
           </Link>
         </Card>
       </div>

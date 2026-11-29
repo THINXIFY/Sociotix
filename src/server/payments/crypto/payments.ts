@@ -7,6 +7,7 @@ import { z } from "zod";
 import {
   CHAIN_PROCESSOR,
   type CryptoChain,
+  CRYPTO_OPTION_IDS,
   CRYPTO_OPTIONS,
   type CryptoAvailability,
   type CryptoOptionId,
@@ -404,6 +405,8 @@ export async function getStaffEvidence(db: Executor, reference: string) {
 export const staffCryptoQuery = z.object({
   q: z.string().trim().max(80).optional().default(""),
   stage: z.enum(["all", "review", "awaiting_payment", "approved", "rejected", "closed"]).optional().default("review"),
+  /** One receiving wallet (network), e.g. usdt_trc20. */
+  option: z.enum(CRYPTO_OPTION_IDS).optional(),
   page: z.coerce.number().int().min(1).max(1000).optional().default(1),
   pageSize: z.coerce.number().int().min(1).max(50).optional().default(20),
 });
@@ -417,6 +420,24 @@ export async function listCryptoForStaff(db: Executor, raw: z.input<typeof staff
     const p = `%${likeEscape(term)}%`;
     conds.push(or(ilike(deposits.publicRef, p), ilike(customers.publicRef, p), ilike(users.email, p), ilike(cryptoPayments.txid, p))!);
   }
+  if (q.option) conds.push(eq(cryptoPayments.optionId, q.option));
+  // Counts per stage for the same search and network (the stage tabs), in one query.
+  const base = conds.length ? and(...conds) : undefined;
+  const [c] = await db
+    .select({
+      review: sql<number>`count(*) filter (where ${deposits.status} = 'under_review' or (${deposits.status} = 'awaiting_payment' and ${cryptoPayments.txid} is not null))`.mapWith(Number),
+      awaiting_payment: sql<number>`count(*) filter (where ${deposits.status} = 'awaiting_payment' and ${cryptoPayments.txid} is null)`.mapWith(Number),
+      approved: sql<number>`count(*) filter (where ${deposits.status} = 'credited')`.mapWith(Number),
+      approvedCents: sql<number>`coalesce(sum(${deposits.amountCents}) filter (where ${deposits.status} = 'credited'), 0)`.mapWith(Number),
+      rejected: sql<number>`count(*) filter (where ${deposits.status} in ('rejected', 'failed'))`.mapWith(Number),
+      closed: sql<number>`count(*) filter (where ${deposits.status} in ('expired', 'cancelled'))`.mapWith(Number),
+      all: count(),
+    })
+    .from(deposits)
+    .innerJoin(cryptoPayments, eq(cryptoPayments.depositId, deposits.id))
+    .innerJoin(customers, eq(customers.id, deposits.customerId))
+    .innerJoin(users, eq(users.id, customers.userId))
+    .where(base);
   if (q.stage === "review") conds.push(or(eq(deposits.status, "under_review"), and(eq(deposits.status, "awaiting_payment"), isNotNull(cryptoPayments.txid)))!);
   else if (q.stage === "awaiting_payment") conds.push(and(eq(deposits.status, "awaiting_payment"), isNull(cryptoPayments.txid))!);
   else if (q.stage === "approved") conds.push(eq(deposits.status, "credited"));
@@ -473,6 +494,8 @@ export async function listCryptoForStaff(db: Executor, raw: z.input<typeof staff
     page: q.page,
     pageSize: q.pageSize,
     pages: Math.max(1, Math.ceil(Number(total) / q.pageSize)),
+    counts: { review: c?.review ?? 0, awaiting_payment: c?.awaiting_payment ?? 0, approved: c?.approved ?? 0, rejected: c?.rejected ?? 0, closed: c?.closed ?? 0, all: Number(c?.all ?? 0) },
+    approvedCents: c?.approvedCents ?? 0,
   };
 }
 

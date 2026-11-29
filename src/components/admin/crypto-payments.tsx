@@ -2,8 +2,8 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { ArrowLeft, BadgeCheck, Ban, Check, ChevronDown, CircleAlert, CircleCheck, Clock3, Copy, ExternalLink, KeyRound, Power, RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, TriangleAlert, Wallet, X } from "lucide-react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { BadgeCheck, Ban, Check, ChevronDown, CircleAlert, CircleCheck, Clock3, Copy, ExternalLink, KeyRound, Power, RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, TriangleAlert, Wallet, X } from "lucide-react";
 import { CryptoNetworkBadge, CryptoStageBadge } from "@/components/dashboard/crypto-checkout";
 import { Pagination } from "@/components/dashboard/shared";
 import { CryptoIcon } from "@/components/dashboard/wallet-ui";
@@ -148,48 +148,135 @@ const STAGES: [string, string][] = [
 const primaryBtn = "inline-flex h-10 items-center gap-2 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-primary/35 focus-visible:outline-none disabled:opacity-60";
 const outlineBtn = "inline-flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-semibold hover:bg-muted focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none disabled:opacity-60";
 
-export function CryptoPayments() {
+type Tab = "crypto" | "held" | "wallets" | "ledger";
+type StageCounts = { review: number; awaiting_payment: number; approved: number; rejected: number; closed: number; all: number };
+type QueueData = { items: Row[]; total: number; pages: number; counts?: StageCounts; approvedCents?: number };
+type OptionsData = { switchedOn: boolean; envOn?: boolean; suspended?: boolean; options: OptionView[]; can: Can };
+
+const TABS: { id: Tab; label: string; short: string }[] = [
+  { id: "crypto", label: "Crypto payments", short: "Payments" },
+  { id: "held", label: "Held funds", short: "Held" },
+  { id: "wallets", label: "Wallets & settings", short: "Wallets" },
+  { id: "ledger", label: "Deposits & reconciliation", short: "Ledger" },
+];
+
+/**
+ * Payments workspace: one page for the crypto verification queue, held funds, receiving wallets and the deposit
+ * ledger. `ledger` renders the deposit list, payment methods and reconciliation (passed in, to keep that module separate).
+ */
+export function PaymentsWorkspace({ ledger }: { ledger: React.ReactNode }) {
   const params = useSearchParams();
-  const [tab, setTab] = React.useState<"queue" | "held" | "wallets">(() => {
+  const pathname = usePathname();
+  const [tab, setTab] = React.useState<Tab>(() => {
     const t = params.get("tab");
-    return t === "wallets" || t === "held" ? t : "queue";
+    if (t === "held" || t === "wallets" || t === "ledger") return t;
+    // Older links (reports, Overview) point at a deposit or a deposit status: that's the ledger tab.
+    return params.get("deposit") || params.get("status") ? "ledger" : "crypto";
   });
-  const options = useJson<{ switchedOn: boolean; envOn?: boolean; suspended?: boolean; options: OptionView[]; can: Can }>("/api/admin/payments/crypto/options");
+  const [stage, setStage] = React.useState(() => (STAGES.some(([v]) => v === params.get("stage")) ? params.get("stage")! : "review"));
+  const [version, setVersion] = React.useState(0);
+  const options = useJson<OptionsData>("/api/admin/payments/crypto/options");
+  const totals = useJson<QueueData>(`/api/admin/payments/crypto?stage=all&pageSize=1&v=${version}`);
+  const held = useJson<{ open: { count: number; usdCents: number } }>(`/api/admin/payments/crypto/held?status=open&v=${version}`);
   const can = options.data?.can ?? null;
+
+  // The tab lives in the URL, so a link (and a refresh) opens the same place.
+  React.useEffect(() => {
+    const u = new URLSearchParams(window.location.search);
+    if (tab === "crypto") u.delete("tab");
+    else u.set("tab", tab);
+    const qs = u.toString();
+    window.history.replaceState(null, "", qs ? `${pathname}?${qs}` : pathname);
+  }, [tab, pathname]);
+
+  const c = totals.data?.counts;
+  const live = options.data?.options.filter((o) => o.live).length ?? 0;
+  const go = (t: Tab, s?: string) => {
+    setTab(t);
+    if (s) setStage(s);
+  };
+  const tiles: { label: string; value: string | null; note: string; tone?: "attention" | "ok"; onClick: () => void }[] = [
+    { label: "Needs review", value: c ? String(c.review) : null, note: "Submitted, waiting for verification", tone: c?.review ? "attention" : undefined, onClick: () => go("crypto", "review") },
+    { label: "Awaiting payment", value: c ? String(c.awaiting_payment) : null, note: "Quoted, no transaction yet", onClick: () => go("crypto", "awaiting_payment") },
+    { label: "Approved", value: c ? String(c.approved) : null, note: totals.data ? `${cents(totals.data.approvedCents ?? 0)} credited` : "", tone: "ok", onClick: () => go("crypto", "approved") },
+    { label: "Rejected", value: c ? String(c.rejected) : null, note: "Nothing credited", onClick: () => go("crypto", "rejected") },
+    { label: "Held funds", value: held.data ? String(held.data.open.count) : null, note: held.data ? `${cents(held.data.open.usdCents)} to return or credit` : "", tone: held.data?.open.count ? "attention" : undefined, onClick: () => go("held") },
+    { label: "Wallets live", value: options.data ? `${live}/${options.data.options.length}` : null, note: options.data?.switchedOn ? "Shown to customers" : "Crypto is switched off", tone: options.data && (!options.data.switchedOn || !live) ? "attention" : "ok", onClick: () => go("wallets") },
+  ];
+
   return (
     <div className="mx-auto max-w-[96rem] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
-      <Link href="/admin/payments" className="inline-flex items-center gap-1.5 text-[0.8rem] font-medium text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="size-3.5" aria-hidden /> Payments
-      </Link>
-      <header className="mt-1.5 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-heading text-[1.6rem] leading-tight font-extrabold tracking-tight sm:text-[1.9rem]">Crypto payments</h1>
-          <p className="mt-1 max-w-2xl text-[0.95rem] text-muted-foreground">Manual payments to Sociotix&apos;s own wallets. Every payment is checked on the blockchain by two different people before anything is credited.</p>
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[0.8rem] font-medium text-muted-foreground">Finance</p>
+          <h1 className="mt-1.5 font-heading text-[1.6rem] leading-tight font-extrabold tracking-tight sm:text-[1.9rem]">Payments</h1>
+          <p className="mt-1 max-w-2xl text-[0.95rem] text-muted-foreground">Verify crypto payments, manage receiving wallets and check the ledger. Every payment is checked on the blockchain by two different people before anything is credited.</p>
         </div>
         {options.data ? (
-          <span className={cn("inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-bold", options.data.switchedOn ? "bg-lime/25 text-graphite dark:text-lime" : "bg-soon-soft text-soon")}>
+          <span className={cn("inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-bold", options.data.switchedOn ? "bg-ok-soft text-ok" : "bg-soon-soft text-soon")}>
             {options.data.switchedOn ? <CircleCheck className="size-3.5" aria-hidden /> : <ShieldAlert className="size-3.5" aria-hidden />}
-            {options.data.switchedOn ? "Live" : options.data.envOn && options.data.suspended ? "Suspended in Launch controls" : "Switched off (PAYMENTS_CRYPTO_ENABLED=false)"}
+            {options.data.switchedOn ? "Crypto payments live" : options.data.envOn && options.data.suspended ? "Crypto suspended in Launch controls" : "Crypto switched off on the server"}
           </span>
         ) : null}
       </header>
 
-      <div role="tablist" aria-label="Crypto payments" className="mt-6 grid grid-cols-3 rounded-2xl border bg-card p-1 sm:inline-grid sm:rounded-full">
-        {(
-          [
-            ["queue", "Verification queue", "Queue"],
-            ["held", "Held funds", "Held funds"],
-            ["wallets", "Receiving wallets", "Wallets"],
-          ] as const
-        ).map(([id, label, compact]) => (
-          <button key={id} role="tab" type="button" aria-selected={tab === id} onClick={() => setTab(id)} className={cn("h-9 min-w-0 truncate rounded-xl px-2 text-[0.8rem] font-semibold transition-colors sm:rounded-full sm:px-4 sm:text-sm", tab === id ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}>
-            <span className="sm:hidden">{compact}</span>
-            <span className="hidden sm:inline">{label}</span>
+      {options.data && !options.data.switchedOn ? (
+        <div role="status" className="mt-4 flex gap-3 rounded-2xl border border-soon/30 bg-soon-soft/60 p-4 text-sm">
+          <ShieldAlert className="mt-0.5 size-5 shrink-0 text-soon" aria-hidden />
+          <div>
+            <p className="font-semibold">Customers can&apos;t see crypto payments right now, even for enabled wallets.</p>
+            <p className="mt-0.5 text-foreground/80">
+              {options.data.envOn && options.data.suspended ? (
+                <>
+                  Crypto is suspended. Resume it in{" "}
+                  <Link href="/admin/launch" className="font-semibold underline underline-offset-2">
+                    Launch controls
+                  </Link>
+                  .
+                </>
+              ) : (
+                "The server setting PAYMENTS_CRYPTO_ENABLED is off. It's changed on the server (see the activation checklist), not here."
+              )}
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      <ul className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-6" aria-label="Payment summary">
+        {tiles.map((t) => (
+          <li key={t.label}>
+            <button
+              type="button"
+              onClick={t.onClick}
+              className={cn(
+                "flex h-full w-full flex-col items-start rounded-2xl border bg-card p-3.5 text-start transition-colors hover:border-primary/30 hover:bg-muted/30 focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none",
+                t.tone === "attention" && "border-soon/40 bg-soon-soft/40",
+              )}
+            >
+              <span className="text-xs font-semibold text-muted-foreground">{t.label}</span>
+              {t.value === null ? (
+                <span className="mt-2 h-7 w-12 animate-pulse rounded bg-muted motion-reduce:animate-none" aria-hidden />
+              ) : (
+                <span className={cn("mt-1 font-heading text-[1.5rem] leading-tight font-extrabold tabular-nums", t.tone === "attention" && "text-soon")}>{t.value}</span>
+              )}
+              <span className="mt-0.5 text-[0.72rem] leading-snug text-muted-foreground">{t.note || " "}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      <div role="tablist" aria-label="Payments" className="no-scrollbar mt-6 flex gap-1 overflow-x-auto rounded-2xl border bg-card p-1 sm:inline-flex sm:rounded-full">
+        {TABS.map((t) => (
+          <button key={t.id} role="tab" type="button" aria-selected={tab === t.id} onClick={() => setTab(t.id)} className={cn("h-9 shrink-0 rounded-xl px-3.5 text-sm font-semibold whitespace-nowrap transition-colors sm:rounded-full sm:px-4", tab === t.id ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}>
+            <span className="sm:hidden">{t.short}</span>
+            <span className="hidden sm:inline">{t.label}</span>
+            {t.id === "crypto" && c?.review ? <span className={cn("ms-1.5 inline-grid h-5 min-w-5 place-items-center rounded-full px-1 text-[0.68rem] font-bold", tab === t.id ? "bg-background/20" : "bg-soon-soft text-soon")}>{c.review}</span> : null}
+            {t.id === "held" && held.data?.open.count ? <span className={cn("ms-1.5 inline-grid h-5 min-w-5 place-items-center rounded-full px-1 text-[0.68rem] font-bold", tab === t.id ? "bg-background/20" : "bg-soon-soft text-soon")}>{held.data.open.count}</span> : null}
           </button>
         ))}
       </div>
 
-      {tab === "queue" ? <Queue can={can} /> : tab === "held" ? <HeldFunds can={can} /> : <Wallets state={options} />}
+      {tab === "crypto" ? <Queue can={can} stage={stage} setStage={setStage} onChanged={() => setVersion((v) => v + 1)} /> : tab === "held" ? <HeldFunds can={can} /> : tab === "wallets" ? <Wallets state={options} /> : <div className="mt-4">{ledger}</div>}
     </div>
   );
 }
@@ -198,10 +285,12 @@ export function CryptoPayments() {
 /*  Queue                                                                     */
 /* -------------------------------------------------------------------------- */
 
-function Queue({ can }: { can: Can | null }) {
-  const [stage, setStage] = React.useState("review");
+const NETWORKS: [string, string][] = [["", "All networks"], ...CRYPTO_OPTION_IDS.map((id) => [id, `${CRYPTO_OPTIONS[id].asset} · ${CRYPTO_OPTIONS[id].badge}`] as [string, string])];
+
+function Queue({ can, stage, setStage, onChanged }: { can: Can | null; stage: string; setStage: (s: string) => void; onChanged: () => void }) {
   const [q, setQ] = React.useState("");
   const [query, setQuery] = React.useState("");
+  const [option, setOption] = React.useState("");
   const [page, setPage] = React.useState(1);
   const [openRef, setOpenRef] = React.useState<string | null>(null);
   const [version, setVersion] = React.useState(0);
@@ -211,24 +300,46 @@ function Queue({ can }: { can: Can | null }) {
   }, [q]);
   const p = new URLSearchParams({ stage, page: String(page), pageSize: "20", v: String(version) });
   if (query) p.set("q", query);
-  const list = useJson<{ items: Row[]; total: number; pages: number }>(`/api/admin/payments/crypto?${p}`);
+  if (option) p.set("option", option);
+  const list = useJson<QueueData>(`/api/admin/payments/crypto?${p}`);
+  const counts = list.data?.counts;
   return (
     <Card className="mt-4 overflow-hidden" aria-busy={list.loading || undefined}>
-      <div className="flex flex-col gap-2 p-4 sm:p-5 lg:flex-row lg:items-center">
-        <div className="relative flex-1">
-          <label htmlFor="cp-search" className="sr-only">
-            Search crypto payments
-          </label>
-          <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <input id="cp-search" type="search" value={q} maxLength={80} onChange={(e) => setQ(e.target.value)} placeholder="Search by reference, customer, email or transaction hash" className={cn(inputClass, "h-10 ps-9")} />
+      <div className="space-y-3 p-4 sm:p-5">
+        <div role="tablist" aria-label="Payment stage" className="no-scrollbar -mx-1 flex gap-1 overflow-x-auto px-1">
+          {STAGES.map(([v, l]) => {
+            const n = counts?.[v as keyof StageCounts];
+            return (
+              <button
+                key={v}
+                role="tab"
+                type="button"
+                aria-selected={stage === v}
+                onClick={() => (setStage(v), setPage(1))}
+                className={cn("inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-sm font-semibold whitespace-nowrap transition-colors", stage === v ? "border-primary/50 bg-primary/[0.08] text-primary dark:bg-primary/20 dark:text-[#c4b5ff]" : "text-muted-foreground hover:bg-muted hover:text-foreground")}
+              >
+                {l}
+                {n !== undefined ? <span className={cn("rounded-full px-1.5 text-[0.7rem] font-bold tabular-nums", v === "review" && n ? "bg-soon-soft text-soon" : "bg-muted text-muted-foreground")}>{n}</span> : null}
+              </button>
+            );
+          })}
         </div>
-        <SelectInput aria-label="Stage" value={stage} onChange={(e) => (setStage(e.target.value), setPage(1))} className="h-10 lg:w-52">
-          {STAGES.map(([v, l]) => (
-            <option key={v} value={v}>
-              {l}
-            </option>
-          ))}
-        </SelectInput>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="relative flex-1">
+            <label htmlFor="cp-search" className="sr-only">
+              Search crypto payments
+            </label>
+            <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <input id="cp-search" type="search" value={q} maxLength={80} onChange={(e) => setQ(e.target.value)} placeholder="Search reference, customer, email or transaction hash" className={cn(inputClass, "h-10 ps-9")} />
+          </div>
+          <SelectInput aria-label="Network" value={option} onChange={(e) => (setOption(e.target.value), setPage(1))} className="h-10 sm:w-48">
+            {NETWORKS.map(([v, l]) => (
+              <option key={v || "all"} value={v}>
+                {l}
+              </option>
+            ))}
+          </SelectInput>
+        </div>
       </div>
       {list.error ? (
         <div role="alert" className="border-t px-6 py-12 text-center">
@@ -250,46 +361,71 @@ function Queue({ can }: { can: Can | null }) {
             <Wallet className="size-5" />
           </span>
           <p className="mt-4 font-heading text-lg font-bold">{stage === "review" ? "Nothing to review" : "No crypto payments here"}</p>
-          <p className="mt-1 max-w-sm text-sm text-muted-foreground">Payments appear in the queue once a customer submits a transaction hash.</p>
+          <p className="mt-1 max-w-sm text-sm text-muted-foreground">Payments appear here once a customer submits a transaction hash and screenshot.</p>
         </div>
       ) : (
         <>
-          <ul className="divide-y border-t" aria-label="Crypto payments">
-            {list.data.items.map((r) => (
-              <li key={r.reference}>
-                <button type="button" onClick={() => setOpenRef(r.reference)} className={cn("grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3.5 text-start transition-colors hover:bg-muted/40 sm:px-5 lg:grid-cols-[auto_9rem_minmax(0,1fr)_11rem_9rem_10rem]", openRef === r.reference && "bg-secondary/30")}>
-                  <CryptoIcon symbol={r.asset} chain={CRYPTO_OPTIONS[r.optionId].chain} className="size-9" />
-                  <span className="min-w-0">
-                    <span className="block font-mono text-[0.8rem] font-semibold">{r.reference}</span>
-                    <span className="block text-xs text-muted-foreground lg:hidden">
-                      {r.customer.name} · {r.cryptoAmount} {r.asset}
+          <div className="hidden border-y bg-muted/40 px-5 py-2.5 text-[0.68rem] font-bold tracking-wider text-muted-foreground uppercase lg:grid lg:grid-cols-[2.25rem_9rem_minmax(0,1fr)_11rem_7rem_minmax(0,11rem)_6.5rem] lg:gap-x-3">
+            <span />
+            <span>Reference</span>
+            <span>Customer</span>
+            <span>Amount · network</span>
+            <span>USD</span>
+            <span>Status</span>
+            <span className="text-end">Action</span>
+          </div>
+          <ul className="divide-y border-t lg:border-t-0" aria-label="Crypto payments">
+            {list.data.items.map((r) => {
+              const actionable = r.stage === "pending_verification";
+              return (
+                <li key={r.reference}>
+                  <button type="button" onClick={() => setOpenRef(r.reference)} className={cn("grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3.5 text-start transition-colors hover:bg-muted/40 sm:px-5 lg:grid-cols-[2.25rem_9rem_minmax(0,1fr)_11rem_7rem_minmax(0,11rem)_6.5rem]", openRef === r.reference && "bg-secondary/30")}>
+                    <CryptoIcon symbol={r.asset} chain={CRYPTO_OPTIONS[r.optionId].chain} className="size-9" />
+                    <span className="min-w-0">
+                      <span className="block font-mono text-[0.8rem] font-semibold">{r.reference}</span>
+                      <span className="block truncate text-xs text-muted-foreground lg:hidden">
+                        {r.customer.name} · {r.cryptoAmount} {r.asset}
+                      </span>
+                      <span className="hidden text-xs text-muted-foreground lg:block">{formatDateTime(r.submittedAt ?? r.requestedAt)}</span>
                     </span>
-                  </span>
-                  <span className="hidden min-w-0 lg:block">
-                    <span className="block truncate text-sm font-semibold">{r.customer.name}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{r.customer.email}</span>
-                  </span>
-                  <span className="hidden text-sm lg:block">
-                    <span className="font-semibold tabular-nums">
-                      {r.cryptoAmount} {r.asset}
-                    </span>{" "}
-                    <CryptoNetworkBadge option={{ badge: r.badge, networkLabel: r.badge }} className="ms-1 text-foreground/70" />
-                  </span>
-                  <span className="text-end font-heading font-bold tabular-nums lg:text-start">{cents(r.amountCents)}</span>
-                  <span className="col-start-2 flex flex-wrap items-center gap-1.5 lg:col-start-auto">
-                    <CryptoStageBadge stage={r.stage} />
-                    {r.forOrder ? <span className="rounded-full bg-muted px-2 py-0.5 text-[0.66rem] font-bold">Order</span> : null}
-                    {r.forProduct ? <span className="rounded-full bg-muted px-2 py-0.5 text-[0.66rem] font-bold">Digital product</span> : null}
-                    {r.reviewsDone === 1 && r.stage === "pending_verification" ? <span className="rounded-full bg-secondary px-2 py-0.5 text-[0.66rem] font-bold">Needs 2nd review</span> : null}
-                  </span>
-                </button>
-              </li>
-            ))}
+                    <span className="hidden min-w-0 lg:block">
+                      <span className="block truncate text-sm font-semibold">{r.customer.name}</span>
+                      <span className="block truncate text-xs text-muted-foreground">{r.customer.email}</span>
+                    </span>
+                    <span className="hidden text-sm lg:block">
+                      <span className="font-semibold tabular-nums">
+                        {r.cryptoAmount} {r.asset}
+                      </span>{" "}
+                      <CryptoNetworkBadge option={{ badge: r.badge, networkLabel: r.badge }} className="ms-1 text-foreground/70" />
+                    </span>
+                    <span className="text-end font-heading font-bold tabular-nums lg:text-start">{cents(r.amountCents)}</span>
+                    <span className="col-start-2 flex flex-wrap items-center gap-1.5 lg:col-start-auto">
+                      <CryptoStageBadge stage={r.stage} />
+                      {r.forOrder ? <span className="rounded-full bg-muted px-2 py-0.5 text-[0.66rem] font-bold">Order</span> : null}
+                      {r.forProduct ? <span className="rounded-full bg-muted px-2 py-0.5 text-[0.66rem] font-bold">Product</span> : null}
+                      {r.reviewsDone === 1 && actionable ? <span className="rounded-full bg-secondary px-2 py-0.5 text-[0.66rem] font-bold">1 of 2 verified</span> : null}
+                    </span>
+                    <span className="hidden justify-self-end lg:block">
+                      <span className={cn("inline-flex h-8 items-center rounded-full px-3 text-xs font-semibold", actionable ? "bg-primary text-primary-foreground" : "border text-muted-foreground")}>{actionable ? (r.reviewsDone ? "Approve" : "Verify") : "View"}</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
           {list.data.pages > 1 ? <Pagination page={page} pageCount={list.data.pages} total={list.data.total} pageSize={20} label="Crypto payment pages" onPage={setPage} /> : null}
         </>
       )}
-      <PaymentSheet key={openRef ?? "none"} reference={openRef} can={can} onClose={() => setOpenRef(null)} onChanged={() => setVersion((v) => v + 1)} />
+      <PaymentSheet
+        key={openRef ?? "none"}
+        reference={openRef}
+        can={can}
+        onClose={() => setOpenRef(null)}
+        onChanged={() => {
+          setVersion((v) => v + 1);
+          onChanged();
+        }}
+      />
     </Card>
   );
 }
@@ -389,7 +525,7 @@ function PaymentSheet({ reference, can, onClose, onChanged }: { reference: strin
   };
   const post = (path: string, body: object) => api<{ payment: Detail }>(`/api/admin/payments/crypto/${encodeURIComponent(reference!)}/${path}`, { method: "POST", body: JSON.stringify(body) }).then((r) => detail.set({ payment: r.payment }));
   const check = () => run("check", () => post("check", {}).then(() => setNow(Date.now())), "Blockchain checked.");
-  const record = () => run("record", () => guard(() => post("record", { screenshotReviewed: true, acknowledge: acks, note: note || undefined })), "Recorded (review 1 of 2). A different staff member must re-check and approve before anything is credited.");
+  const record = () => run("record", () => guard(() => post("record", { screenshotReviewed: true, acknowledge: acks, note: note || undefined })), "Verified (1 of 2). A different staff member must re-check and approve before anything is credited.");
   const approve = () => run("approve", () => guard(() => post("approve", { screenshotReviewed: true, acknowledge: acks, note: note || undefined })), `Approved. ${d ? cents(d.amountCents) : "The payment"} was credited${d?.order ? " and the order placed" : d?.product ? " and the product unlocked" : ""}.`);
   const reject = () => run("reject", () => guard(() => post("reject", { reason })), "Rejected. The customer sees your reason; nothing was credited.");
 
@@ -481,7 +617,7 @@ function PaymentSheet({ reference, can, onClose, onChanged }: { reference: strin
                   <div className="flex flex-wrap gap-2">
                     <button type="button" disabled={!ready || Boolean(busy)} onClick={d.next.id === "record" ? record : approve} className={primaryBtn}>
                       <ShieldCheck className="size-4" aria-hidden />
-                      {busy === "record" ? "Recording…" : busy === "approve" ? "Approving…" : d.next.id === "record" ? "Record payment (1 of 2)" : `Approve and credit ${cents(d.amountCents)}`}
+                      {busy === "record" ? "Verifying…" : busy === "approve" ? "Approving…" : d.next.id === "record" ? "Verify payment (1 of 2)" : `Approve and credit ${cents(d.amountCents)}`}
                     </button>
                     <button type="button" onClick={() => setRejecting((v) => !v)} className={cn(outlineBtn, "text-destructive hover:bg-destructive/5")}>
                       <Ban className="size-4" aria-hidden /> Reject

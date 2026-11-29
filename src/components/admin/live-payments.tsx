@@ -104,7 +104,8 @@ const STATUS_FILTERS: [string, string][] = [
   ["cancelled", "Cancelled"],
 ];
 
-export function LivePayments() {
+/** The deposit ledger: summary, payment methods, reconciliation and every deposit request. `embedded` drops the page header (Payments workspace tab). */
+export function LivePayments({ embedded = false }: { embedded?: boolean }) {
   const params = useSearchParams();
   const pathname = usePathname();
   const overview = useJson<{ summary: Summary; methods: MethodReadiness[]; can: Can }>("/api/admin/payments/summary");
@@ -123,9 +124,12 @@ export function LivePayments() {
   }, [q]);
   React.useEffect(() => {
     if (pathname !== "/admin/payments") return;
-    const u = new URLSearchParams();
+    // Keep the workspace's own parameters (e.g. ?tab=ledger); only this list's filters are rewritten.
+    const u = new URLSearchParams(window.location.search);
     if (status !== "open") u.set("status", status);
+    else u.delete("status");
     if (openRef) u.set("deposit", openRef);
+    else u.delete("deposit");
     const qs = u.toString();
     window.history.replaceState(null, "", qs ? `${pathname}?${qs}` : pathname);
   }, [pathname, status, openRef]);
@@ -143,17 +147,14 @@ export function LivePayments() {
   };
 
   return (
-    <div className="mx-auto max-w-[96rem] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
-      <header>
-        <p className="text-[0.8rem] font-medium text-muted-foreground">Finance</p>
-        <h1 className="font-heading mt-1.5 text-[1.6rem] leading-tight font-extrabold tracking-tight sm:text-[1.9rem]">Payments</h1>
-        <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
-          <p className="max-w-2xl text-[0.95rem] text-muted-foreground">Deposit requests, verification and wallet liabilities from the ledger. Customer deposits are money owed to customers — never revenue.</p>
-          <Link href="/admin/payments/crypto" className="inline-flex h-10 items-center gap-2 rounded-full border bg-card px-4 text-sm font-semibold hover:bg-muted">
-            <Bitcoin className="size-4" aria-hidden /> Crypto payments
-          </Link>
-        </div>
-      </header>
+    <div className={embedded ? "" : "mx-auto max-w-[96rem] px-4 py-6 sm:px-6 sm:py-8 lg:px-8"}>
+      {embedded ? null : (
+        <header>
+          <p className="text-[0.8rem] font-medium text-muted-foreground">Finance</p>
+          <h1 className="mt-1.5 font-heading text-[1.6rem] leading-tight font-extrabold tracking-tight sm:text-[1.9rem]">Payments</h1>
+          <p className="mt-1 max-w-2xl text-[0.95rem] text-muted-foreground">Deposit requests, verification and wallet liabilities from the ledger. Customer deposits are money owed to customers — never revenue.</p>
+        </header>
+      )}
 
       {overview.error ? (
         <Card role="alert" className="mt-6 flex flex-col items-center px-6 py-12 text-center">
@@ -165,7 +166,7 @@ export function LivePayments() {
         </Card>
       ) : (
         <>
-          <dl className="mt-7 grid grid-cols-2 gap-3 lg:grid-cols-4" aria-busy={!s || undefined}>
+          <dl className={cn("grid grid-cols-2 gap-3 lg:grid-cols-4", embedded ? "" : "mt-7")} aria-busy={!s || undefined}>
             {[
               { label: "Wallet liabilities", value: s ? cents(s.walletLiabilitiesCents) : null, note: s ? `${s.fundedCustomers} customer${s.fundedCustomers === 1 ? "" : "s"} with a balance` : "" },
               { label: "Credited deposits", value: s ? cents(s.deposits.credited.cents) : null, note: s ? `${s.deposits.credited.count} verified` : "" },
@@ -333,7 +334,7 @@ function MethodsCard({ methods }: { methods: MethodReadiness[] | null }) {
                 </div>
                 {crypto && m.acceptingRequests ? (
                   <Link
-                    href="/admin/payments/crypto?tab=wallets"
+                    href="/admin/payments?tab=wallets"
                     className={cn(
                       "inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-4 text-sm font-semibold",
                       w && live < w.options.length ? "bg-primary text-primary-foreground hover:bg-primary/90" : "border hover:bg-muted",

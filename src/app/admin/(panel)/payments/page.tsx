@@ -2,6 +2,7 @@ import { SectionGate } from "@/components/admin/section-gate";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AdminPayments } from "@/components/admin/payments";
+import { PaymentsWorkspace } from "@/components/admin/crypto-payments";
 import { LivePayments } from "@/components/admin/live-payments";
 
 export const metadata: Metadata = { title: "Payments" };
@@ -21,7 +22,8 @@ function Content({ live = false }: { live?: boolean }) {
   // Filters and the open transaction live in the URL, which needs a Suspense boundary.
   return (
     <Suspense fallback={<Loading />}>
-      {live ? <LivePayments /> : <AdminPayments />}
+      {/* One workspace: crypto queue, held funds, wallets, and the deposit ledger as its last tab. */}
+      {live ? <PaymentsWorkspace ledger={<LivePayments embedded />} /> : <AdminPayments />}
     </Suspense>
   );
 }

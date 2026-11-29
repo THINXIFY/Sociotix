@@ -57,7 +57,11 @@ describe("nginx template", () => {
   });
 
   it("rate limits sign-in and APIs but never the health checks", () => {
-    expect(code).toMatch(/zone=sv_auth:10m\s+rate=10r\/m/);
+    // Sign-in: only POSTs (form submissions) are limited; page views and prefetches aren't.
+    expect(code).toMatch(/map \$request_method \$sv_auth_post_key {\s+POST\s+\$binary_remote_addr;\s+default "";\s+}/);
+    expect(code).toMatch(/limit_req_zone \$sv_auth_post_key zone=sv_auth_post:10m rate=10r\/m;/);
+    expect(code).toMatch(/limit_req zone=sv_auth_post burst=5 nodelay;/);
+    expect(code).not.toMatch(/zone=sv_auth[:\s]/);
     expect(code).toMatch(/limit_req_status 429;/);
     for (const p of ["/api/health", "/api/health/worker"]) expect(code).toMatch(new RegExp(`location = ${p.replace(/\//g, "\\/")}\\s*{ proxy_pass http:\\/\\/sociotix_web; }`));
     // Every app auth page named in the sign-in rule exists.
