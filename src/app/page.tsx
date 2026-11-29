@@ -18,7 +18,7 @@ import { graph, organization, webPage, website } from "@/lib/seo/schema";
 import { SITE } from "@/lib/seo/site";
 
 // SEO-02: the homepage owns the category term ("SMM panel"); /services owns the per-platform catalog.
-const TITLE = `Sociotix — SMM Panel & Social Media Services for ${CATALOG_TOTALS.platforms} Platforms`;
+const TITLE = "Sociotix — SMM Panel & AI Tools to Grow Your Social Reach";
 const DESCRIPTION = `An SMM panel for Instagram, TikTok, YouTube and ${CATALOG_TOTALS.platforms - 3} more platforms: ${CATALOG_TOTALS.services} social media services, every order reviewed by a person and tracked in one dashboard.`;
 
 export const metadata: Metadata = {

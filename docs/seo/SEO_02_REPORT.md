@@ -117,7 +117,7 @@ Each URL owns one primary intent, and no two pages target the same primary phras
 
 | URL | Before | After |
 |---|---|---|
-| `/` title | Sociotix — Social Media Services for Every Major Platform | **Sociotix — SMM Panel & Social Media Services for 15 Platforms** (61 chars) |
+| `/` title | Sociotix — Social Media Services for Every Major Platform | **Sociotix — SMM Panel & AI Tools to Grow Your Social Reach** (57 chars; chosen by the owner 2026-11-29) |
 | `/` description | Browse 118 listed social media services across 15 platforms in one clear catalog… | **An SMM panel for Instagram, TikTok, YouTube and 12 more platforms: 118 social media services, every order reviewed by a person and tracked in one dashboard.** (156 chars) |
 | `/privacy`, `/terms` | `summary` card, no image | `summary_large_image`, plus their own social cards |
 
