@@ -3,7 +3,8 @@ import { boolean, check, customType, index, integer, jsonb, pgTable, text, uniqu
 import { DIGITAL_CATEGORIES } from "../../../lib/digital-products";
 import { blogMedia } from "./blog";
 import { createdAt, oneOf, ts, updatedAt } from "./helpers";
-import { users } from "./identity";
+import { customers, users } from "./identity";
+import { journalEntries } from "./ledger";
 
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
 
@@ -126,5 +127,47 @@ export const digitalCategories = pgTable(
     check("digital_categories_slug_check", sql`${t.slug} ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and length(${t.slug}) <= 60`),
     check("digital_categories_name_check", sql`length(${t.name}) between 1 and 60`),
     check("digital_categories_reserved_check", sql`${t.slug} not in (${sql.raw(DIGITAL_CATEGORIES.map((c) => `'${c.id}'`).join(", "))})`),
+  ],
+);
+
+export const DIGITAL_PURCHASE_PAID_WITH = ["balance", "crypto"] as const;
+
+/**
+ * DIGITAL-PURCHASE-01: a customer's purchase of a paid product. One per customer and product; the price is charged
+ * from the customer's balance by a `digital_sale` journal entry in the same transaction (a crypto payment credits the
+ * balance first). Append-only: a purchase is never edited or deleted (refunds are a separate ledger entry).
+ */
+export const digitalProductPurchases = pgTable(
+  "digital_product_purchases",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    publicRef: text("public_ref").notNull(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "restrict" }),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => digitalProducts.id, { onDelete: "restrict" }),
+    /** Title and price at the time of purchase. */
+    title: text("title").notNull(),
+    priceCents: integer("price_cents").notNull(),
+    currency: text("currency").notNull().default("USD"),
+    entryId: uuid("entry_id")
+      .notNull()
+      .references(() => journalEntries.id, { onDelete: "restrict" }),
+    paidWith: text("paid_with").notNull(),
+    /** The crypto payment reference (DEP-…) when paid with crypto. */
+    paymentRef: text("payment_ref"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("digital_product_purchases_ref_key").on(t.publicRef),
+    uniqueIndex("digital_product_purchases_owner_key").on(t.customerId, t.productId),
+    uniqueIndex("digital_product_purchases_entry_key").on(t.entryId),
+    index("digital_product_purchases_product_idx").on(t.productId, t.createdAt.desc()),
+    check("digital_product_purchases_ref_check", sql`${t.publicRef} ~ '^PUR-[A-Z0-9]{4,20}$'`),
+    check("digital_product_purchases_price_check", sql`${t.priceCents} between 1 and 100000000`),
+    check("digital_product_purchases_paid_check", sql`(${t.paidWith} = 'balance' and ${t.paymentRef} is null) or (${t.paidWith} = 'crypto' and ${t.paymentRef} ~ '^DEP-[A-Z0-9]{4,20}$')`),
+    check("digital_product_purchases_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
   ],
 );

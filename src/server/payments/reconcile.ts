@@ -30,7 +30,7 @@ export async function balanceSummary(db: Db) {
   const system = await db.execute<{ code: string; cents: string }>(sql`
     select a.code, coalesce(b.balance_cents, 0)::text as cents
       from ledger_accounts a left join account_balances b on b.account_id = a.id
-     where a.code like 'processor_clearing:%' or a.code in ('revenue:orders', 'refunds', 'manual_adjustments', 'orders_in_progress')`);
+     where a.code like 'processor_clearing:%' or a.code in ('revenue:orders', 'revenue:digital', 'refunds', 'manual_adjustments', 'orders_in_progress')`);
 
   const byStatus = Object.fromEntries(deposits.rows.map((r) => [r.status, { count: n(r.n), cents: n(r.cents) }]));
   const sumOf = (statuses: string[]) => statuses.reduce((s, k) => ({ count: s.count + (byStatus[k]?.count ?? 0), cents: s.cents + (byStatus[k]?.cents ?? 0) }), { count: 0, cents: 0 });
@@ -51,6 +51,8 @@ export async function balanceSummary(db: Db) {
     },
     clearing: Object.fromEntries(Object.entries(sys).filter(([c]) => c.startsWith("processor_clearing:"))),
     revenueCents: sys["revenue:orders"] ?? 0,
+    /** DIGITAL-PURCHASE-01: digital product sales (recognised at purchase; downloads are delivered immediately). */
+    digitalRevenueCents: sys["revenue:digital"] ?? 0,
     /** Paid for orders not yet recognised as revenue (deferred) — still owed to customers if an order doesn't complete. */
     committedToOrdersCents: sys["orders_in_progress"] ?? 0,
   };
@@ -83,6 +85,8 @@ export async function financialSummary(db: Db) {
       reversals: k("reversal"),
       // PAY-CRYPTO-01: held crypto (an overpayment's excess, an underpayment…) credited to a balance.
       heldCryptoCredits: k("crypto_hold_release"),
+      // DIGITAL-PURCHASE-01: paid digital products charged from balances.
+      digitalSales: k("digital_sale"),
     },
   };
 }
@@ -102,7 +106,8 @@ export interface ReconciliationException {
     | "committed_funds_mismatch"
     | "revenue_mismatch"
     | "crypto_funds_held"
-    | "crypto_held_mismatch";
+    | "crypto_held_mismatch"
+    | "digital_sales_mismatch";
   message: string;
   reference?: string;
 }
@@ -161,6 +166,16 @@ export async function reconcile(db: Db) {
   const movementTotal = Object.values(summary.walletMovements).reduce((s, m) => s + m.cents, 0);
   if (movementTotal !== summary.walletLiabilitiesCents)
     exceptions.push({ code: "wallet_total_mismatch", message: `Wallet liabilities ${summary.walletLiabilitiesCents} ≠ sum of wallet movements ${movementTotal}.` });
+
+  // DIGITAL-PURCHASE-01: every digital sale charged a wallet exactly the purchase price, and nothing else.
+  const digital = await db.execute<{ purchases: string; charged: string; revenue: string }>(sql`
+    select (select coalesce(sum(price_cents), 0) from digital_product_purchases)::text as purchases,
+           (select coalesce(sum(l.amount_cents), 0) from journal_lines l join journal_entries e on e.id = l.entry_id join ledger_accounts a on a.id = l.account_id
+             where e.kind = 'digital_sale' and a.code like 'wallet:%')::text as charged,
+           (select count(*) from journal_entries e where e.kind = 'digital_sale' and not exists (select 1 from digital_product_purchases p where p.entry_id = e.id))::text as revenue`);
+  const dg = digital.rows[0];
+  if (n(dg?.purchases) !== n(dg?.charged) || n(dg?.purchases) !== summary.digitalRevenueCents || n(dg?.revenue) > 0)
+    exceptions.push({ code: "digital_sales_mismatch", message: `Digital purchases ${dg?.purchases ?? 0} ≠ wallet charges ${dg?.charged ?? 0} or digital revenue ${summary.digitalRevenueCents}${n(dg?.revenue) ? `; ${dg?.revenue} sales have no purchase` : ""}.` });
 
   // PAY-CRYPTO-01: crypto that arrived but wasn't credited is owed to someone. Every open item is reported until a
   // second person returns or credits it, and the held liability must equal the open items' value exactly.

@@ -12,6 +12,7 @@ type AccountType = (typeof LEDGER_ACCOUNT_TYPE)[number];
 export const SYSTEM_ACCOUNTS: { code: string; type: AccountType; purpose: string }[] = [
   { code: "orders_in_progress", type: "liability", purpose: "Paid for orders not yet delivered (deferred revenue)" },
   { code: "revenue:orders", type: "revenue", purpose: "Recognised order revenue" },
+  { code: "revenue:digital", type: "revenue", purpose: "Digital product sales" },
   { code: "refunds", type: "contra_revenue", purpose: "Refunds against recognised revenue" },
   { code: "referral_rewards", type: "expense", purpose: "Referral rewards paid" },
   { code: "provider_costs", type: "expense", purpose: "Cost of fulfilment" },

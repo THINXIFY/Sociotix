@@ -10,7 +10,7 @@ import { roleByKey } from "@/server/auth/roles";
 import { createSession, markReauthenticated } from "@/server/auth/sessions";
 import { newTotpSecret } from "@/server/auth/totp";
 import { createDb, type Db } from "@/server/db/client";
-import { customerPreferences, customers, mfaFactors, platformSettings, serviceEligibility, servicePriceVersions, staffMembers, users } from "@/server/db/schema";
+import { customerPreferences, customers, digitalProducts, mfaFactors, platformSettings, serviceEligibility, servicePriceVersions, staffMembers, users } from "@/server/db/schema";
 import { resetEnvCache } from "@/server/env";
 import { confirmOptionAddress, SEED_RECEIVING_ADDRESSES, updateOptionSettings, verifyOptionOwnership } from "@/server/payments/crypto/options";
 import { approveCryptoPayment, createCryptoPayment, recordCryptoPayment, rejectCryptoPayment, submitCryptoProof } from "@/server/payments/crypto/payments";
@@ -125,7 +125,14 @@ async function build() {
     const writeChain = () => (mkdirSync(OUT, { recursive: true }), writeFileSync(PREVIEW_CHAIN_FILE, JSON.stringify(chain, null, 2)));
     const order = (quantity: number) => ({ serviceId: "instagram-followers", quantity, link: "https://instagram.com/sara.preview", details: {} });
 
-    const pay = async (optionId: CryptoOptionId, body: { amountCents?: number; order?: ReturnType<typeof order> }, onChain?: { factor?: number; otherAsset?: boolean }, i = 0) => {
+    // DIGITAL-PURCHASE-01: two paid, released products (one bought with crypto below), in this preview database only.
+    for (const [slug, title, priceCents] of [["creator-caption-pack", "Creator Caption Pack", 1_200], ["brand-kit-starter", "Brand Kit Starter", 2_900]] as const)
+      await db
+        .insert(digitalProducts)
+        .values({ slug, title, shortDescription: "Preview product for checking the purchase flow.", category: "social-templates", productType: "Template", pricing: "paid", priceCents, availability: "available", status: "published", publishedAt: new Date() })
+        .onConflictDoNothing();
+
+    const pay = async (optionId: CryptoOptionId, body: { amountCents?: number; order?: ReturnType<typeof order>; product?: { slug: string } }, onChain?: { factor?: number; otherAsset?: boolean }, i = 0) => {
       const { payment } = await createCryptoPayment(db, act, { optionId, ...body }, `preview_${randomUUID().replace(/-/g, "")}`);
       if (!onChain) return payment;
       const meta = CRYPTO_OPTIONS[optionId];
@@ -150,6 +157,7 @@ async function build() {
     await approveCryptoPayment(db, { userId: b.userId }, over.reference, { screenshotReviewed: true, acknowledge: ["overpaid"] });
     const under = await pay("bnb_bep20", { amountCents: 6_000 }, { factor: 0.9 }, 4); // underpaid → rejected, held
     await rejectCryptoPayment(db, { userId: a.userId }, under.reference, { reason: "Underpaid by 10%. We're holding what you sent and will return or credit it." });
+    await pay("usdt_trc20", { product: { slug: "brand-kit-starter" } }, { factor: 1 }, 5); // pending verification, for a digital product
 
     writeFileSync(join(OUT, "sessions.json"), JSON.stringify({ port: PORT, customer: cust.token, owner: owner.token, financeA: a.token, financeB: b.token }, null, 2));
     console.log(`✔ Crypto preview ready in ${PREVIEW_DB}: 5 wallets live (preview only), checkout open for instagram-followers, 6 payments in every state.`);

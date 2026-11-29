@@ -11,7 +11,9 @@ import { POST as bankVerifyRoute } from "@/app/api/admin/payments/deposits/[ref]
 import { CRYPTO_OPTIONS } from "@/lib/crypto-payments";
 import { markReauthenticated } from "@/server/auth/sessions";
 import { createDb, type Db } from "@/server/db/client";
-import { auditLog, cryptoHeldFunds, cryptoPaymentOptions, cryptoPayments, deposits, journalEntries, orders, platformSettings, serviceEligibility, servicePriceVersions } from "@/server/db/schema";
+import { auditLog, cryptoHeldFunds, cryptoPaymentOptions, cryptoPayments, deposits, digitalProductPurchases, digitalProducts, journalEntries, orders, platformSettings, serviceEligibility, servicePriceVersions } from "@/server/db/schema";
+import { customerLibrary, customerLibraryItem } from "@/server/digital-products/library";
+import { purchaseStatus, purchaseWithBalance } from "@/server/digital-products/purchases";
 import { resetEnvCache } from "@/server/env";
 import { AppError } from "@/server/errors";
 import { tronHex20 } from "@/server/payments/crypto/addresses";
@@ -36,7 +38,7 @@ import { walletSummary } from "@/server/wallet/wallet";
 import { runMigrations } from "../../scripts/db/migrate";
 import { seedReferenceData } from "../../scripts/db/seed";
 import { makeCustomer, makeStaff, signInAs } from "./auth-helpers";
-import { sqlState } from "./helpers";
+import { fundWallet, sqlState } from "./helpers";
 
 /*
  * PAY-CRYPTO-01, end to end in the isolated test database: quote → proof → blockchain review 1 → review 2 by a
@@ -127,9 +129,10 @@ let C: Awaited<ReturnType<typeof makeStaff>>;
 let owner: Awaited<ReturnType<typeof makeStaff>>;
 
 /** A customer, a quoted payment, and (optionally) submitted proof whose chain record is `onChain`. */
-async function quoted(opts: { cents?: number; order?: ReturnType<typeof orderBody>; onChain?: Partial<OnChain> | null } = {}) {
-  const c = await makeCustomer(db);
-  const { payment } = await createCryptoPayment(db, actorOf(c), opts.order ? { optionId: "usdt_trc20", order: opts.order } : { optionId: "usdt_trc20", amountCents: opts.cents ?? 5_000 }, key());
+async function quoted(opts: { cents?: number; order?: ReturnType<typeof orderBody>; product?: string; onChain?: Partial<OnChain> | null; customer?: Awaited<ReturnType<typeof makeCustomer>> } = {}) {
+  const c = opts.customer ?? (await makeCustomer(db));
+  const body = opts.product ? { optionId: "usdt_trc20", product: { slug: opts.product } } : opts.order ? { optionId: "usdt_trc20", order: opts.order } : { optionId: "usdt_trc20", amountCents: opts.cents ?? 5_000 };
+  const { payment } = await createCryptoPayment(db, actorOf(c), body, key());
   if (opts.onChain === null) return { c, payment, hash: null as string | null };
   const hash = txid();
   const expected = BigInt(Math.round(Number(payment.cryptoAmount) * 1_000_000));
@@ -498,6 +501,118 @@ describe("paying for an order", () => {
     expect(list.items.length).toBeGreaterThan(0);
     expect(list.items.every((i) => i.stage === "pending_verification")).toBe(true);
     expect(CRYPTO_OPTIONS[list.items[0]!.optionId].asset).toBe("USDT");
+  });
+});
+
+describe("paying for a digital product (DIGITAL-PURCHASE-01)", () => {
+  const product = async (over: Partial<typeof digitalProducts.$inferInsert> = {}) => {
+    const slug = `kit-${randomUUID().slice(0, 8)}`;
+    const [row] = await db
+      .insert(digitalProducts)
+      .values({ slug, title: `Creator kit ${slug}`, category: "templates", productType: "Template", pricing: "paid", priceCents: 1_500, availability: "available", status: "published", publishedAt: new Date(), ...over })
+      .returning();
+    return row!;
+  };
+
+  it("is refused while checkout is closed, for unreleased or free products, and never charges", async () => {
+    await setCheckout(false);
+    const p = await product();
+    const c = await makeCustomer(db);
+    await fundWallet(db, c.customer.id, 5_000);
+    expect(await codeOf(purchaseWithBalance(db, actorOf(c), { slug: p.slug }))).toBe("FEATURE_DISABLED");
+    expect(await codeOf(createCryptoPayment(db, actorOf(c), { optionId: "usdt_trc20", product: { slug: p.slug } }, key()))).toBe("FEATURE_DISABLED");
+    expect(await purchaseStatus(db, actorOf(c), p.slug)).toMatchObject({ open: false, owned: false, priceCents: 1_500 });
+    await setCheckout(true);
+    const soon = await product({ availability: "coming_soon" });
+    expect(await codeOf(purchaseWithBalance(db, actorOf(c), { slug: soon.slug }))).toBe("FEATURE_DISABLED");
+    const free = await product({ pricing: "free", priceCents: null });
+    expect(await codeOf(purchaseWithBalance(db, actorOf(c), { slug: free.slug }))).toBe("FEATURE_DISABLED");
+    const draft = await product({ status: "draft", publishedAt: null });
+    expect(await codeOf(purchaseWithBalance(db, actorOf(c), { slug: draft.slug }))).toBe("NOT_FOUND");
+    expect(await walletSummary(db, c.customer.id)).toMatchObject({ availableCents: 5_000 });
+    await setCheckout(false);
+  });
+
+  it("buying with the balance charges once, records the purchase and unlocks it in the library", async () => {
+    await setCheckout(true);
+    const p = await product();
+    const c = await makeCustomer(db);
+    expect(await customerLibraryItem(db, c.user.id, p.slug)).toBeNull();
+    expect(await codeOf(purchaseWithBalance(db, actorOf(c), { slug: p.slug }))).toBe("INSUFFICIENT_FUNDS");
+    await fundWallet(db, c.customer.id, 2_000);
+    const bought = await purchaseWithBalance(db, actorOf(c), { slug: p.slug });
+    expect(bought).toMatchObject({ reference: expect.stringMatching(/^PUR-/), priceCents: 1_500 });
+    expect(await walletSummary(db, c.customer.id)).toMatchObject({ availableCents: 500 });
+    expect(await codeOf(purchaseWithBalance(db, actorOf(c), { slug: p.slug }))).toBe("CONFLICT"); // never twice
+    expect(await walletSummary(db, c.customer.id)).toMatchObject({ availableCents: 500 });
+    expect(await purchaseStatus(db, actorOf(c), p.slug)).toMatchObject({ owned: true });
+    expect(await customerLibraryItem(db, c.user.id, p.slug)).not.toBeNull();
+    expect((await customerLibrary(db, c.user.id)).items.map((i) => i.product.id)).toContain(p.slug);
+    // Another customer still can't see it.
+    const other = await makeCustomer(db);
+    expect(await customerLibraryItem(db, other.user.id, p.slug)).toBeNull();
+    // The ledger entry and the purchase are permanent.
+    const [row] = await db.select().from(digitalProductPurchases).where(eq(digitalProductPurchases.customerId, c.customer.id));
+    expect(row).toMatchObject({ paidWith: "balance", priceCents: 1_500, paymentRef: null });
+    expect(await sqlState(db.update(digitalProductPurchases).set({ priceCents: 1 }).where(eq(digitalProductPurchases.id, row!.id)))).toBe("SV001");
+    expect(await sqlState(db.delete(digitalProductPurchases).where(eq(digitalProductPurchases.id, row!.id)))).toBe("SV001");
+    const [entry] = await db.select().from(journalEntries).where(eq(journalEntries.id, row!.entryId));
+    expect(entry).toMatchObject({ kind: "digital_sale", referenceId: bought.reference });
+    await setCheckout(false);
+  });
+
+  it("a crypto payment for a product: two reviews, then the balance is credited and the product unlocked in one step", async () => {
+    await setCheckout(true);
+    const p = await product({ priceCents: 1_200 });
+    const { c, payment } = await quoted({ product: p.slug });
+    expect(payment).toMatchObject({ amountCents: 1_200, order: null, product: { slug: p.slug, priceCents: 1_200, outcome: "pending", reference: null } });
+    // The product is frozen with the quote.
+    const [d] = await db.select().from(deposits).where(eq(deposits.publicRef, payment.reference));
+    expect(await sqlState(db.update(cryptoPayments).set({ productIntent: { slug: "other" } }).where(eq(cryptoPayments.depositId, d!.id)))).toBe("SV015");
+    await recordCryptoPayment(db, staffOf(A), payment.reference, review());
+    expect(await customerLibraryItem(db, c.user.id, p.slug)).toBeNull(); // nothing unlocked after review 1
+    expect(await approveCryptoPayment(db, staffOf(B), payment.reference, review())).toMatchObject({ approved: true, orderOutcome: "placed" });
+    const mine = (await getOwnCryptoPayment(db, c.customer.id, payment.reference))!;
+    expect(mine.product).toMatchObject({ outcome: "placed", reference: expect.stringMatching(/^PUR-/) });
+    expect(await walletSummary(db, c.customer.id)).toMatchObject({ availableCents: 0 });
+    expect(await customerLibraryItem(db, c.user.id, p.slug)).not.toBeNull();
+    const [row] = await db.select().from(digitalProductPurchases).where(eq(digitalProductPurchases.customerId, c.customer.id));
+    expect(row).toMatchObject({ paidWith: "crypto", paymentRef: payment.reference, priceCents: 1_200 });
+    const staff = await getCryptoForStaff(db, payment.reference, B.user.id);
+    expect(staff!.product).toMatchObject({ outcome: "placed", reference: row!.publicRef });
+    expect(await reconciles([payment.reference])).toEqual([]);
+    // Approving again never buys twice.
+    await approveCryptoPayment(db, staffOf(C), payment.reference, review());
+    expect(await db.select().from(digitalProductPurchases).where(eq(digitalProductPurchases.customerId, c.customer.id))).toHaveLength(1);
+  });
+
+  it("if the product can't be unlocked at approval (price changed, or already bought), the money stays in the balance", async () => {
+    await setCheckout(true);
+    const p = await product({ priceCents: 1_000 });
+    const { c, payment } = await quoted({ product: p.slug });
+    await recordCryptoPayment(db, staffOf(A), payment.reference, review());
+    await db.update(digitalProducts).set({ priceCents: 1_100 }).where(eq(digitalProducts.id, p.id));
+    expect(await approveCryptoPayment(db, staffOf(B), payment.reference, review())).toMatchObject({ approved: true, orderOutcome: "not_placed" });
+    expect((await getOwnCryptoPayment(db, c.customer.id, payment.reference))!.product).toMatchObject({ outcome: "not_placed", outcomeReason: expect.stringMatching(/price changed.*added to your balance/) });
+    expect(await walletSummary(db, c.customer.id)).toMatchObject({ availableCents: 1_000 });
+    expect(await customerLibraryItem(db, c.user.id, p.slug)).toBeNull();
+    // Already owned → can't quote again.
+    const q = await product();
+    await fundWallet(db, c.customer.id, 1_500);
+    await purchaseWithBalance(db, actorOf(c), { slug: q.slug });
+    expect(await codeOf(createCryptoPayment(db, actorOf(c), { optionId: "usdt_trc20", product: { slug: q.slug } }, key()))).toBe("CONFLICT");
+    // Exactly one of amount, order or product.
+    expect(await codeOf(createCryptoPayment(db, actorOf(c), { optionId: "usdt_trc20", amountCents: 1_000, product: { slug: q.slug } }, key()))).toBe("ZOD");
+  });
+
+  it("a rejected product payment never unlocks the product", async () => {
+    await setCheckout(true);
+    const p = await product();
+    const { c, payment } = await quoted({ product: p.slug, onChain: null });
+    await rejectCryptoPayment(db, staffOf(A), payment.reference, { reason: "No transaction was found for this payment." });
+    expect((await getOwnCryptoPayment(db, c.customer.id, payment.reference))!.product).toMatchObject({ outcome: "not_placed" });
+    expect(await customerLibraryItem(db, c.user.id, p.slug)).toBeNull();
+    await setCheckout(false);
   });
 });
 

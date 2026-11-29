@@ -24,7 +24,7 @@ async function Detail({ params }: { params: Promise<{ slug: string }> }) {
         <Lock className="size-6" />
       </span>
       <h1 className="mt-4 font-heading text-2xl font-extrabold">This product isn&apos;t in your library</h1>
-      <p className="mt-2 text-sm text-muted-foreground">It may have been removed or unpublished, or it isn&apos;t available to download. Paid products can&apos;t be bought yet.</p>
+      <p className="mt-2 text-sm text-muted-foreground">It may have been removed or unpublished, or it isn&apos;t available to download. Paid products appear here once you&apos;ve bought them.</p>
       <Link href={LIBRARY_PATH} className="mt-6 inline-flex min-h-11 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
         <ArrowLeft className="size-4" aria-hidden /> Back to your library
       </Link>

@@ -51,10 +51,10 @@ describe("migrations", () => {
   it("applies cleanly and is idempotent", async () => {
     await runMigrations(url);
     const first = await inspect();
-    expect(first.tables).toBe(94);
+    expect(first.tables).toBe(95);
     expect(first.triggers).toBeGreaterThanOrEqual(25);
     expect(first.views).toBe(1);
-    expect(first.applied).toBe(30);
+    expect(first.applied).toBe(31);
     await runMigrations(url);
     expect(await inspect()).toEqual(first);
   });
@@ -62,6 +62,9 @@ describe("migrations", () => {
   it("rolls back in reverse order and re-applies", async () => {
     const full = await inspect();
     let latest = full;
+    await runFile("drizzle/rollback/0030_digital_purchases.down.sql");
+    expect(await inspect()).toEqual({ ...latest, tables: 94, triggers: latest.triggers - 1, applied: 30 }); // digital_product_purchases and its append-only trigger
+    latest = { ...latest, triggers: latest.triggers - 1 };
     await runFile("drizzle/rollback/0029_launch_controls.down.sql");
     expect(await inspect()).toEqual({ ...latest, tables: 92, triggers: latest.triggers - 3, applied: 29 }); // launch_events, launch_requests, the activation guard and their triggers
     latest = { ...latest, triggers: latest.triggers - 3 };

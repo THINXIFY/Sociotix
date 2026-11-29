@@ -30,6 +30,8 @@ sudo sociotix-run npm run -s ops:preflight -- --db --commerce-lock   # must pass
 ```
 
 - **Migration `0028_crypto_payments`:** adds the crypto tables, triggers, and two ledger entry kinds (`crypto_hold`, `crypto_hold_release`). It is additive.
+- **Migration `0029_launch_controls`:** Launch controls (activation, launch events, two-person requests).
+- **Migration `0030_digital_purchases`:** paid digital products can be bought (DIGITAL-PURCHASE-01): the `digital_product_purchases` table (append-only), the `digital_sale` ledger kind, the `revenue:digital` account, and product payments on `crypto_payments`. Additive. Rollback `drizzle/rollback/0030_digital_purchases.down.sql` refuses once any product has been sold.
 - **Seeding:** seeds the five receiving wallets, switched off.
 - **Rollback:** `drizzle/rollback/0028_crypto_payments.down.sql`. Run it only after a snapshot, and only before any crypto payment exists.
 - **Check:** Admin → Payments → **Crypto payments** opens and shows *Switched off*, with five wallets marked *Off*.
@@ -152,3 +154,11 @@ Record the results in `MONITORING_RECOVERY.md`, alongside the restore drill.
 npm run dev:crypto-preview          # builds an isolated preview database with fixture rates and chain data
 npm run dev:crypto-preview -- --serve   # http://localhost:3002 (session tokens in .local/crypto-preview/sessions.json)
 ```
+
+## Digital products (DIGITAL-PURCHASE-01)
+
+A published, released product with a price can be bought once checkout is open (the same switch as ordering):
+
+- **Balance:** charged at once (`digital_sale` entry: wallet → `revenue:digital`); the product appears in My Digital Products and its files and links unlock.
+- **Crypto:** the product page's *Pay with crypto* quotes the exact price. After review 1 and a second person's approval, the balance is credited and the product bought in the same transaction. If the price changed or the product was withdrawn, the money stays in the balance and the customer is told.
+- One purchase per customer and product; reconciliation checks purchases = wallet charges = digital revenue (`digital_sales_mismatch`).

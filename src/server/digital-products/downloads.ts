@@ -7,13 +7,13 @@ import { allows } from "../auth/permissions";
 import { hit } from "../auth/rate-limit";
 import type { Db } from "../db/client";
 import { digitalProducts } from "../db/schema";
-import { customerCanAccess } from "./library";
+import { canAccessWith, customerCanAccess, purchasedProductIds } from "./library";
 
 /*
  * Who may download a product's files or follow its private links:
  *  - staff with Settings → View (to check what they uploaded, drafts included);
- *  - signed-in customers with a confirmed email, for a published, available, FREE product.
- * Paid products are never released: purchasing isn't open, and no purchase is ever assumed.
+ *  - signed-in customers with a confirmed email, for a published, available, FREE product;
+ *  - signed-in customers who BOUGHT a paid product (a purchase record; never assumed).
  */
 
 export type DownloadDecision =
@@ -31,11 +31,17 @@ export async function authorizeDownload(db: Db, slug: string): Promise<DownloadD
   // Drafts and archived products don't exist publicly.
   if (product.status !== "published") return { ok: false, reason: "not_found" };
   const productPath = productHref({ id: product.slug });
-  if (product.pricing !== "free") return { ok: false, reason: "paid", productPath };
-  if (product.availability !== "available") return { ok: false, reason: "not_available", productPath };
+  if (product.pricing === "unset") return { ok: false, reason: "paid", productPath };
+  if (product.pricing === "free" && product.availability !== "available") return { ok: false, reason: "not_available", productPath };
   const customer = await getCustomerSession(db).catch(() => null);
   if (!customer) return { ok: false, reason: "sign_in", productPath };
   if (!customer.session.user.emailVerifiedAt) return { ok: false, reason: "verify_email", productPath };
+  if (product.pricing === "paid") {
+    // Only a recorded purchase unlocks a paid product.
+    const owned = await purchasedProductIds(db, customer.session.userId);
+    if (!canAccessWith(owned)(product)) return { ok: false, reason: "paid", productPath };
+    return { ok: true, product, who: "customer", userId: customer.session.userId };
+  }
   // The checks above spell out why; this is the single rule the library uses too.
   if (!customerCanAccess(product)) return { ok: false, reason: "not_found" };
   return { ok: true, product, who: "customer", userId: customer.session.userId };
@@ -45,7 +51,7 @@ const MESSAGE: Record<Exclude<DownloadDecision, { ok: true }>["reason"], [number
   not_found: [404, "Not found"],
   sign_in: [401, "Sign in to download this product."],
   verify_email: [403, "Confirm your email address to download this product."],
-  paid: [403, "This is a paid product and purchasing isn't open yet, so it can't be downloaded."],
+  paid: [403, "This is a paid product. Buy it from its page to download it."],
   not_available: [403, "This product isn't released yet."],
 };
 

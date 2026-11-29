@@ -181,7 +181,7 @@ export async function setOptionAddress(db: Db, staff: Staff, id: string, raw: un
   });
 }
 
-/** A different staff member confirms the address against the wallet itself (Approve deposits + re-auth). */
+/** A different staff member confirms the address against the wallet itself (Approve deposits, MFA-verified session). */
 export async function confirmOptionAddress(db: Db, staff: Staff, id: string, raw: unknown, client: Client = {}) {
   const { address } = addressSchema.parse(raw);
   return db.transaction(async (tx) => {

@@ -22,12 +22,13 @@ import { OPEN_DEPOSIT_STATUSES } from "@/lib/deposits";
 import { audit } from "../../audit";
 import { inspectImage, MAX_IMAGE_BYTES } from "../../blog/media";
 import type { Db, Executor } from "../../db/client";
-import { cryptoPaymentOptions, cryptoPayments, customers, depositReviews, deposits, journalEntries, orders, paymentEvidenceFiles, users } from "../../db/schema";
+import { cryptoPaymentOptions, cryptoPayments, customers, depositReviews, deposits, digitalProductPurchases, journalEntries, orders, paymentEvidenceFiles, users } from "../../db/schema";
 import { getEnv } from "../../env";
 import { AppError, errors, pgErrorOf } from "../../errors";
 import { openClearingAccount, openWallet } from "../../ledger/accounts";
 import { postJournalEntry } from "../../ledger/ledger";
 import { checkoutEnabled, createOrderSchema, type CreateOrderInput, insertChargedOrder, orderRequestHash, prepareOrder } from "../../orders/orders";
+import { insertPurchase, preparePurchase, type ProductIntent, productPurchaseSchema } from "../../digital-products/purchases";
 import { notifyUser } from "../../support/notifications";
 import { IDEMPOTENCY_KEY, MAX_OPEN_REQUESTS, rejectDeposit, rejectSchema } from "../deposits";
 import { type HeldReason, heldForDeposits, holdFunds, usdCentsFor } from "./held";
@@ -100,7 +101,7 @@ async function qrFor(id: CryptoOptionId, address: string, amount: string) {
   return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
 }
 
-async function toView(d: DepositRow, p: PaymentRow, o: typeof cryptoPaymentOptions.$inferSelect, creditedAt: Date | null, orderRef: string | null, held: CryptoPaymentView["held"] = [], now = new Date()): Promise<CryptoPaymentView> {
+async function toView(d: DepositRow, p: PaymentRow, o: typeof cryptoPaymentOptions.$inferSelect, creditedAt: Date | null, orderRef: string | null, held: CryptoPaymentView["held"] = [], now = new Date(), purchaseRef: string | null = null): Promise<CryptoPaymentView> {
   const id = p.optionId as CryptoOptionId;
   const meta = CRYPTO_OPTIONS[id];
   const stage = stageOf(d, p);
@@ -127,10 +128,16 @@ async function toView(d: DepositRow, p: PaymentRow, o: typeof cryptoPaymentOptio
     order: intent
       ? { serviceName: intent.serviceName, platformName: intent.platformName, quantity: intent.input.quantity, link: intent.input.link || null, reference: orderRef, outcome: (p.orderOutcome ?? "pending") as "pending" | "placed" | "not_placed", outcomeReason: p.orderOutcomeReason }
       : null,
+    product: productView(p, purchaseRef),
     createdAt: d.requestedAt.toISOString(),
     creditedAt: creditedAt?.toISOString() ?? null,
     held,
   };
+}
+
+function productView(p: PaymentRow, purchaseRef: string | null) {
+  const pi = p.productIntent as ProductIntent | null;
+  return pi ? { title: pi.title, slug: pi.slug, priceCents: pi.priceCents, reference: purchaseRef, outcome: (p.purchaseOutcome ?? "pending") as "pending" | "placed" | "not_placed", outcomeReason: p.purchaseOutcomeReason } : null;
 }
 
 type HeldItems = Awaited<ReturnType<typeof heldForDeposits>> extends Map<string, infer V> ? V : never;
@@ -163,11 +170,13 @@ export const createCryptoSchema = z
     optionId: z.enum(["usdt_bep20", "usdt_trc20", "btc", "eth", "bnb_bep20"]),
     /** A wallet top-up amount… */
     amountCents: z.number().int().positive().optional(),
-    /** …or the order this payment is for (exactly one of the two). */
+    /** …or the order this payment is for… */
     order: createOrderSchema.optional(),
+    /** …or the paid digital product (exactly one of the three). */
+    product: productPurchaseSchema.optional(),
   })
   .strict()
-  .refine((v) => (v.amountCents === undefined) !== (v.order === undefined), { message: "Send either an amount or an order." });
+  .refine((v) => [v.amountCents, v.order, v.product].filter((x) => x !== undefined).length === 1, { message: "Send an amount, an order or a product." });
 
 /**
  * Issues a quote and opens a crypto payment (a deposit request). Retrying with the same idempotency key returns
@@ -195,7 +204,11 @@ export async function createCryptoPayment(db: Db, actor: Actor, raw: unknown, id
 
   let amountCents: number;
   let intent: OrderIntent | null = null;
-  if (input.order) {
+  let productIntent: ProductIntent | null = null;
+  if (input.product) {
+    productIntent = (await preparePurchase(db, actor, input.product)).intent;
+    amountCents = productIntent.priceCents;
+  } else if (input.order) {
     const prepared = await prepareOrder(db, actor, input.order);
     amountCents = prepared.totalCents;
     intent = { input: prepared.input, priceVersionId: prepared.priceVersionId, totalCents: prepared.totalCents, serviceName: String(prepared.snapshot.serviceName), platformName: String(prepared.snapshot.platformName) };
@@ -203,8 +216,8 @@ export async function createCryptoPayment(db: Db, actor: Actor, raw: unknown, id
     amountCents = input.amountCents!;
   }
   const usd = (c: number) => `$${(c / 100).toFixed(2)}`;
-  if (amountCents < option.minCents) throw new AppError("VALIDATION_FAILED", `The minimum for ${meta.asset} on ${meta.networkLabel} is ${usd(option.minCents)}.${intent ? " Choose a larger quantity, or add funds and pay from your balance." : ""}`, { details: { field: intent ? "quantity" : "amountCents" } });
-  if (amountCents > option.maxCents) throw new AppError("VALIDATION_FAILED", `The maximum for ${meta.asset} on ${meta.networkLabel} is ${usd(option.maxCents)}.`, { details: { field: intent ? "quantity" : "amountCents" } });
+  if (amountCents < option.minCents) throw new AppError("VALIDATION_FAILED", `The minimum for ${meta.asset} on ${meta.networkLabel} is ${usd(option.minCents)}.${intent ? " Choose a larger quantity, or add funds and pay from your balance." : productIntent ? " Add funds and pay from your balance instead." : ""}`, { details: { field: intent ? "quantity" : productIntent ? "product" : "amountCents" } });
+  if (amountCents > option.maxCents) throw new AppError("VALIDATION_FAILED", `The maximum for ${meta.asset} on ${meta.networkLabel} is ${usd(option.maxCents)}.`, { details: { field: intent ? "quantity" : productIntent ? "product" : "amountCents" } });
 
   const rate = await quoteRate(meta.asset, { minSources: env.PAYMENTS_CRYPTO_MIN_RATE_SOURCES });
   const amountBase = cryptoAmountFor(amountCents, rate.usd, meta.decimals, meta.displayDecimals);
@@ -252,6 +265,8 @@ export async function createCryptoPayment(db: Db, actor: Actor, raw: unknown, id
       submitBy,
       orderIntent: intent,
       orderOutcome: intent ? "pending" : null,
+      productIntent,
+      purchaseOutcome: productIntent ? "pending" : null,
     });
     await audit(tx, {
       actorUserId: actor.userId,
@@ -259,7 +274,7 @@ export async function createCryptoPayment(db: Db, actor: Actor, raw: unknown, id
       action: "crypto.payment_quoted",
       targetType: "deposit",
       targetId: d.id,
-      after: { amountCents, optionId: option.id, amountBase: amountBase.toString(), rateUsd: rate.usd, sources: rate.sources.map((s) => s.name), order: intent ? { serviceId: intent.input.serviceId, quantity: intent.input.quantity } : null },
+      after: { amountCents, optionId: option.id, amountBase: amountBase.toString(), rateUsd: rate.usd, sources: rate.sources.map((s) => s.name), order: intent ? { serviceId: intent.input.serviceId, quantity: intent.input.quantity } : null, product: productIntent ? { productId: productIntent.productId, priceCents: productIntent.priceCents } : null },
       ip: client.ip,
       userAgent: client.userAgent,
     });
@@ -272,12 +287,13 @@ export async function createCryptoPayment(db: Db, actor: Actor, raw: unknown, id
 async function loadOwn(db: Executor, customerId: string, reference: string) {
   if (!REF.test(reference)) return null;
   const [row] = await db
-    .select({ d: deposits, p: cryptoPayments, o: cryptoPaymentOptions, entryAt: journalEntries.createdAt, orderRef: orders.publicRef })
+    .select({ d: deposits, p: cryptoPayments, o: cryptoPaymentOptions, entryAt: journalEntries.createdAt, orderRef: orders.publicRef, purchaseRef: digitalProductPurchases.publicRef })
     .from(deposits)
     .innerJoin(cryptoPayments, eq(cryptoPayments.depositId, deposits.id))
     .innerJoin(cryptoPaymentOptions, eq(cryptoPaymentOptions.id, cryptoPayments.optionId))
     .leftJoin(journalEntries, eq(journalEntries.id, deposits.creditedEntryId))
     .leftJoin(orders, eq(orders.id, cryptoPayments.orderId))
+    .leftJoin(digitalProductPurchases, eq(digitalProductPurchases.id, cryptoPayments.purchaseId))
     .where(and(eq(deposits.customerId, customerId), eq(deposits.publicRef, reference)))
     .limit(1);
   return row ?? null;
@@ -287,22 +303,23 @@ export async function getOwnCryptoPayment(db: Executor, customerId: string, refe
   const row = await loadOwn(db, customerId, reference);
   if (!row) return null;
   const held = await heldForDeposits(db, [row.d.id]);
-  return toView(row.d, row.p, row.o, row.entryAt, row.orderRef, customerHeld(held.get(row.d.id) ?? []));
+  return toView(row.d, row.p, row.o, row.entryAt, row.orderRef, customerHeld(held.get(row.d.id) ?? []), undefined, row.purchaseRef);
 }
 
 export async function listOwnCryptoPayments(db: Executor, customerId: string, limit = 10) {
   const rows = await db
-    .select({ d: deposits, p: cryptoPayments, o: cryptoPaymentOptions, entryAt: journalEntries.createdAt, orderRef: orders.publicRef })
+    .select({ d: deposits, p: cryptoPayments, o: cryptoPaymentOptions, entryAt: journalEntries.createdAt, orderRef: orders.publicRef, purchaseRef: digitalProductPurchases.publicRef })
     .from(deposits)
     .innerJoin(cryptoPayments, eq(cryptoPayments.depositId, deposits.id))
     .innerJoin(cryptoPaymentOptions, eq(cryptoPaymentOptions.id, cryptoPayments.optionId))
     .leftJoin(journalEntries, eq(journalEntries.id, deposits.creditedEntryId))
     .leftJoin(orders, eq(orders.id, cryptoPayments.orderId))
+    .leftJoin(digitalProductPurchases, eq(digitalProductPurchases.id, cryptoPayments.purchaseId))
     .where(eq(deposits.customerId, customerId))
     .orderBy(desc(deposits.requestedAt))
     .limit(Math.min(Math.max(1, limit), 50));
   const held = await heldForDeposits(db, rows.map((r) => r.d.id));
-  return Promise.all(rows.map((r) => toView(r.d, r.p, r.o, r.entryAt, r.orderRef, customerHeld(held.get(r.d.id) ?? []))));
+  return Promise.all(rows.map((r) => toView(r.d, r.p, r.o, r.entryAt, r.orderRef, customerHeld(held.get(r.d.id) ?? []), undefined, r.purchaseRef)));
 }
 
 export const proofSchema = z.object({ txid: z.string().trim().max(100) }).strict();
@@ -446,6 +463,7 @@ export async function listCryptoForStaff(db: Executor, raw: z.input<typeof staff
         badge: meta.badge,
         txid: r.p.txid,
         forOrder: Boolean(r.p.orderIntent),
+        forProduct: Boolean(r.p.productIntent),
         submittedAt: r.p.submittedAt?.toISOString() ?? null,
         requestedAt: r.d.requestedAt.toISOString(),
         reviewsDone: r.reviews,
@@ -461,13 +479,14 @@ export async function listCryptoForStaff(db: Executor, raw: z.input<typeof staff
 async function loadForStaff(db: Executor, reference: string) {
   if (!REF.test(reference)) return null;
   const [row] = await db
-    .select({ d: deposits, p: cryptoPayments, o: cryptoPaymentOptions, c: customers, email: users.email, orderRef: orders.publicRef })
+    .select({ d: deposits, p: cryptoPayments, o: cryptoPaymentOptions, c: customers, email: users.email, orderRef: orders.publicRef, purchaseRef: digitalProductPurchases.publicRef })
     .from(deposits)
     .innerJoin(cryptoPayments, eq(cryptoPayments.depositId, deposits.id))
     .innerJoin(cryptoPaymentOptions, eq(cryptoPaymentOptions.id, cryptoPayments.optionId))
     .innerJoin(customers, eq(customers.id, deposits.customerId))
     .innerJoin(users, eq(users.id, customers.userId))
     .leftJoin(orders, eq(orders.id, cryptoPayments.orderId))
+    .leftJoin(digitalProductPurchases, eq(digitalProductPurchases.id, cryptoPayments.purchaseId))
     .where(eq(deposits.publicRef, reference))
     .limit(1);
   return row ?? null;
@@ -519,7 +538,7 @@ export async function getCryptoForStaff(db: Executor, reference: string, viewerU
   else if (d.status === "awaiting_payment" && p.txid) next = { id: "record", label: "Verify on the blockchain (review 1 of 2)", explain: "Check the transaction on the blockchain and record it. Nothing is credited at this step." };
   else if (d.status === "under_review") {
     const self = viewerUserId && first?.by === viewerUserId;
-    next = { id: "approve", label: "Re-check and approve (review 2 of 2)", explain: "A second staff member re-checks the blockchain and approves. The wallet is credited and the order placed in one step." };
+    next = { id: "approve", label: "Re-check and approve (review 2 of 2)", explain: "A second staff member re-checks the blockchain and approves. The wallet is credited and the order placed (or the product unlocked) in one step." };
     if (self) blockers.push("You recorded this payment, so a different staff member must approve it.");
   } else if (d.status === "credited") next = { id: "none", label: "Approved", explain: "Verified on the blockchain by two staff members and credited." };
   else if (d.status === "rejected") next = { id: "none", label: "Rejected", explain: "Rejected. The customer sees the reason; nothing was credited." };
@@ -554,6 +573,7 @@ export async function getCryptoForStaff(db: Executor, reference: string, viewerU
     lastCheck: (p.lastCheck as Assessment | null) ?? null,
     customer: { publicRef: c.publicRef, accountRef: c.accountRef, name: c.displayName || `${c.firstName} ${c.lastName}`.trim(), email: row.email },
     order: intent ? { serviceId: intent.input.serviceId, serviceName: intent.serviceName, platformName: intent.platformName, quantity: intent.input.quantity, link: intent.input.link || null, totalCents: intent.totalCents, outcome: p.orderOutcome, outcomeReason: p.orderOutcomeReason, reference: orderRef } : null,
+    product: productView(p, row.purchaseRef ?? null),
     reviews: reviews.map((r) => ({ step: r.step as "first" | "second", decision: r.decision as "approve" | "reject", evidence: r.checklist as Record<string, unknown>, decidedAt: r.decidedAt.toISOString(), by: who(r.byName, r.byEmail), mine: Boolean(viewerUserId && r.by === viewerUserId) })),
     ledgerEntry: entry ? { id: entry.id, kind: entry.kind, postedAt: entry.createdAt.toISOString(), idempotencyKey: entry.idempotencyKey } : null,
     blockers,
@@ -711,12 +731,33 @@ export async function approveCryptoPayment(db: Db, staff: Staff, reference: stri
         outcome = "not_placed";
       }
     }
+    const productIntent = p!.productIntent as ProductIntent | null;
+    let bought: { slug: string } | null = null;
+    if (productIntent) {
+      const actor = { userId: owner!.userId, customerId: d!.customerId };
+      try {
+        // A savepoint: if the product can't be unlocked, only the purchase is rolled back; the credit stands.
+        const purchase = await tx.transaction(async (sp) => {
+          const { intent: current } = await preparePurchase(sp, actor, { slug: productIntent.slug });
+          if (current.productId !== productIntent.productId || current.priceCents !== d!.amountCents) throw new AppError("CONFLICT", "The product's price changed after this payment was quoted.");
+          return insertPurchase(sp as unknown as Db, actor, current, { method: "crypto", paymentRef: d!.publicRef });
+        });
+        await tx.update(cryptoPayments).set({ purchaseId: purchase.id, purchaseOutcome: "placed", updatedAt: new Date() }).where(eq(cryptoPayments.depositId, d!.id));
+        outcome = "placed";
+        bought = { slug: productIntent.slug };
+      } catch (e) {
+        if (!(e instanceof AppError)) throw e;
+        outcomeReason = `${e.message} The payment was added to your balance instead; you can buy the product from its page.`.slice(0, 300);
+        await tx.update(cryptoPayments).set({ purchaseOutcome: "not_placed", purchaseOutcomeReason: outcomeReason, updatedAt: new Date() }).where(eq(cryptoPayments.depositId, d!.id));
+        outcome = "not_placed";
+      }
+    }
     await notifyUser(tx, {
       userId: owner!.userId,
       kind: "order",
-      title: outcome === "placed" ? "Crypto payment approved — your order is in review" : "Crypto payment approved",
-      body: outcome === "not_placed" ? outcomeReason : `$${(d!.amountCents / 100).toFixed(2)} was verified on the blockchain${outcome === "placed" ? " and your order was placed." : " and added to your balance."}`,
-      link: outcome === "placed" ? "/dashboard/orders" : "/dashboard/transactions",
+      title: outcome === "placed" ? (bought ? "Crypto payment approved — your product is ready" : "Crypto payment approved — your order is in review") : "Crypto payment approved",
+      body: outcome === "not_placed" ? outcomeReason : `$${(d!.amountCents / 100).toFixed(2)} was verified on the blockchain${outcome === "placed" ? (bought ? " and the product was added to My Digital Products." : " and your order was placed.") : " and added to your balance."}`,
+      link: bought ? `/dashboard/digital-products/${bought.slug}` : outcome === "placed" ? "/dashboard/orders" : "/dashboard/transactions",
       dedupeKey: `crypto:${d!.id}:approved`,
     });
     return { approved: true, replayed: false, orderOutcome: outcome };
@@ -762,6 +803,8 @@ export async function rejectCryptoPayment(db: Db, staff: Staff, reference: strin
     }
     if (p.orderIntent && p.orderOutcome === "pending")
       await tx.update(cryptoPayments).set({ orderOutcome: "not_placed", orderOutcomeReason: "The payment was rejected, so the order wasn't placed.", updatedAt: new Date() }).where(eq(cryptoPayments.depositId, d.id));
+    if (p.productIntent && p.purchaseOutcome === "pending")
+      await tx.update(cryptoPayments).set({ purchaseOutcome: "not_placed", purchaseOutcomeReason: "The payment was rejected, so the product wasn't unlocked.", updatedAt: new Date() }).where(eq(cryptoPayments.depositId, d.id));
     await notifyUser(tx, { userId: row.c.userId, kind: "order", title: "Crypto payment rejected", body: reason.slice(0, 200), link: "/dashboard/add-funds", dedupeKey: `crypto:${d.id}:rejected` });
   });
 }

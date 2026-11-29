@@ -310,14 +310,14 @@ describe("files and downloads", () => {
     expect((await get(followLink, "/x", { slug: p.slug, linkId: "nope-nope" })).status).toBe(404);
     expect(await db.select().from(auditLog).where(and(eq(auditLog.action, "digital_product.download"), eq(auditLog.targetId, p.id)))).toHaveLength(2);
 
-    // Paid: purchasing isn't open, so nothing is released and no purchase is assumed.
+    // Paid: only a recorded purchase releases it (DIGITAL-PURCHASE-01); none is ever assumed.
     signInAs("staff", editor.token);
     const paid = ((await (await call(productPatch, { method: "PATCH", json: { ...draft({ slug: p.slug, pricing: "paid", priceCents: 1500, downloadLinks: live!.downloadLinks }), version: live!.version } }, idCtx(p.id))).json()) as { product: AdminProduct }).product;
     signInAs("customer", customer.token);
     expect((await dl()).status).toBe(403);
     expect((await go()).status).toBe(403);
     signInAs("customer", "not-a-session");
-    expect((await dl()).status).toBe(403);
+    expect((await dl()).status).toBe(303); // signed out: asked to sign in (they may own it), never released
 
     // Free but not released yet: nothing either.
     signInAs("staff", editor.token);

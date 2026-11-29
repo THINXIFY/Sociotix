@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { bigint, boolean, check, customType, index, integer, jsonb, numeric, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { CRYPTO_OPTION_IDS } from "../../../lib/crypto-payments";
 import { deposits, orders } from "./commerce";
+import { digitalProductPurchases } from "./digital-products";
 import { journalEntries } from "./ledger";
 import { createdAt, oneOf, ts, updatedAt } from "./helpers";
 import { customers, users } from "./identity";
@@ -120,6 +121,11 @@ export const cryptoPayments = pgTable(
     orderId: uuid("order_id").references(() => orders.id, { onDelete: "restrict" }),
     orderOutcome: text("order_outcome"),
     orderOutcomeReason: text("order_outcome_reason"),
+    /** DIGITAL-PURCHASE-01: the paid digital product to unlock once the payment is approved (frozen at quote time). */
+    productIntent: jsonb("product_intent"),
+    purchaseId: uuid("purchase_id").references(() => digitalProductPurchases.id, { onDelete: "restrict" }),
+    purchaseOutcome: text("purchase_outcome"),
+    purchaseOutcomeReason: text("purchase_outcome_reason"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -132,6 +138,7 @@ export const cryptoPayments = pgTable(
     check("crypto_payments_quote_check", sql`${t.quoteExpiresAt} > ${t.quotedAt} and ${t.submitBy} >= ${t.quoteExpiresAt}`),
     check("crypto_payments_proof_check", sql`(${t.txid} is null) = (${t.submittedAt} is null) and (${t.txid} is null or ${t.txid} ~ '^(0x)?[0-9a-f]{64}$') and (${t.screenshotId} is null or ${t.txid} is not null)`),
     check("crypto_payments_outcome_check", sql`(${t.orderOutcome} is null or ${t.orderOutcome} in ('pending', 'placed', 'not_placed')) and ((coalesce(${t.orderOutcome}, '') = 'placed') = (${t.orderId} is not null)) and ((${t.orderIntent} is null) = (${t.orderOutcome} is null))`),
+    check("crypto_payments_purchase_check", sql`(${t.purchaseOutcome} is null or ${t.purchaseOutcome} in ('pending', 'placed', 'not_placed')) and ((coalesce(${t.purchaseOutcome}, '') = 'placed') = (${t.purchaseId} is not null)) and ((${t.productIntent} is null) = (${t.purchaseOutcome} is null)) and (${t.productIntent} is null or ${t.orderIntent} is null)`),
   ],
 );
 

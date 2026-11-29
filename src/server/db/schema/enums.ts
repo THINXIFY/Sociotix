@@ -68,6 +68,8 @@ export const JOURNAL_KIND = [
   // PAY-CRYPTO-01: crypto received but not (fully) credited is held as money owed, then returned or credited.
   "crypto_hold",
   "crypto_hold_release",
+  // DIGITAL-PURCHASE-01: a paid digital product charged from the customer's balance.
+  "digital_sale",
 ] as const;
 
 export const DEPOSIT_METHOD = ["crypto", "card", "bank", "paypal"] as const;

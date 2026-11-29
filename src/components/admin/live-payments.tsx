@@ -32,6 +32,7 @@ interface Summary {
   deposits: Record<"credited" | "pending" | "awaitingVerification" | "rejected" | "expired" | "cancelled" | "failed", Bucket>;
   walletMovements: Record<string, { cents: number; entries: number }>;
   revenueCents: number;
+  digitalRevenueCents?: number;
 }
 interface Can {
   manage: boolean;
@@ -337,6 +338,7 @@ function ReconcileCard({ summary, can }: { summary: Summary | null; can: Can | n
           {[
             ["Deposit credits", m.depositCredits.cents],
             ["Order charges", m.orderDebits.cents],
+            ...(m.digitalSales?.entries ? [["Digital product sales", m.digitalSales.cents]] : []),
             ["Refunds", m.refunds.cents],
             ["Adjustments", m.adjustments.cents],
           ].map(([k, v]) => (
@@ -353,6 +355,12 @@ function ReconcileCard({ summary, can }: { summary: Summary | null; can: Can | n
             <dt className="text-muted-foreground">Recognised revenue</dt>
             <dd className="font-medium tabular-nums">{cents(summary!.revenueCents)}</dd>
           </div>
+          {summary!.digitalRevenueCents ? (
+            <div className="flex justify-between gap-3">
+              <dt className="text-muted-foreground">Digital product revenue</dt>
+              <dd className="font-medium tabular-nums">{cents(summary!.digitalRevenueCents)}</dd>
+            </div>
+          ) : null}
         </dl>
       ) : null}
       <button type="button" onClick={run} disabled={state.busy || !can} className="mt-4 inline-flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-60">

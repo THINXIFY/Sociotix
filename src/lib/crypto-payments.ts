@@ -242,6 +242,8 @@ export interface CryptoPaymentView {
   submittedAt: string | null;
   explorerUrl: string | null;
   order: { serviceName: string; platformName: string; quantity: number; link: string | null; reference: string | null; outcome: "pending" | "placed" | "not_placed"; outcomeReason: string | null } | null;
+  /** DIGITAL-PURCHASE-01: the paid digital product this payment unlocks (reference = the purchase, once placed). */
+  product: { title: string; slug: string; priceCents: number; reference: string | null; outcome: "pending" | "placed" | "not_placed"; outcomeReason: string | null } | null;
   createdAt: string;
   creditedAt: string | null;
   /** Funds that arrived but weren't credited in full (excess, underpayment, wrong coin…), held until returned or credited. */

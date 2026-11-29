@@ -315,6 +315,15 @@ function StatusPanel({ p }: { p: CryptoPaymentView }) {
           <p className="mt-0.5 leading-relaxed text-foreground/80">{p.statusReason ?? meta.explain}</p>
           {p.order?.outcome === "placed" && p.order.reference ? <p className="mt-1.5 font-semibold">Order {p.order.reference} is in review.</p> : null}
           {p.order?.outcome === "not_placed" && p.order.outcomeReason ? <p className="mt-1.5">{p.order.outcomeReason}</p> : null}
+          {p.product?.outcome === "placed" ? (
+            <p className="mt-1.5 font-semibold">
+              {p.product.title} is ready.{" "}
+              <Link href={`/dashboard/digital-products/${p.product.slug}`} className="underline underline-offset-2">
+                Open My Digital Products
+              </Link>
+            </p>
+          ) : null}
+          {p.product?.outcome === "not_placed" && p.product.outcomeReason ? <p className="mt-1.5">{p.product.outcomeReason}</p> : null}
         </div>
       </div>
       {p.held.length ? (
@@ -373,6 +382,7 @@ export function CryptoCheckoutDialog({
   amountCents,
   order,
   orderLabel,
+  product,
   optionId: preselected,
   resume,
   onChanged,
@@ -382,6 +392,8 @@ export function CryptoCheckoutDialog({
   amountCents?: number;
   order?: OrderRequest;
   orderLabel?: string;
+  /** DIGITAL-PURCHASE-01: a paid digital product (the server fixes the price). */
+  product?: { slug: string; title: string };
   optionId?: CryptoOptionId | null;
   resume?: CryptoPaymentView | null;
   onChanged?: () => void;
@@ -396,7 +408,7 @@ export function CryptoCheckoutDialog({
   // Callers remount this with a `key` when the payment or the preselected option changes.
 
   const options = avail.data?.options ?? [];
-  const blocked = avail.data ? (avail.data.reason ?? (order && !avail.data.checkoutOpen ? "Ordering isn't open yet, so orders can't be paid for. Nothing has been charged." : null)) : null;
+  const blocked = avail.data ? (avail.data.reason ?? ((order || product) && !avail.data.checkoutOpen ? "Ordering isn't open yet, so this can't be paid for. Nothing has been charged." : null)) : null;
 
   const quote = async () => {
     if (!choice) return setError("Choose a coin and network.");
@@ -406,7 +418,7 @@ export function CryptoCheckoutDialog({
       const res = await api<{ payment: CryptoPaymentView }>("/api/account/crypto-payments", {
         method: "POST",
         headers: { "idempotency-key": requestKey },
-        body: JSON.stringify(order ? { optionId: choice, order } : { optionId: choice, amountCents }),
+        body: JSON.stringify(order ? { optionId: choice, order } : product ? { optionId: choice, product: { slug: product.slug } } : { optionId: choice, amountCents }),
       });
       setPayment(res.payment);
       onChanged?.();
@@ -428,7 +440,8 @@ export function CryptoCheckoutDialog({
   };
 
   const amount = payment?.amountCents ?? amountCents ?? null;
-  const forOrder = Boolean(order || payment?.order);
+  const forProduct = Boolean(product || payment?.product);
+  const forOrder = Boolean(order || payment?.order) || forProduct;
   const title = !payment ? "Pay with crypto" : payment.stage === "awaiting_payment" ? `Send ${payment.option.asset}` : CRYPTO_STAGE_META[payment.stage].label;
 
   return (
@@ -441,7 +454,7 @@ export function CryptoCheckoutDialog({
               <div className="min-w-0">
                 <DialogTitle className="font-heading text-lg font-bold text-white">{title}</DialogTitle>
                 <DialogDescription className="text-sm text-white/65">
-                  {forOrder ? (payment?.order?.serviceName ?? orderLabel ?? "For your order") : "Add funds to your balance"} · verified on the blockchain by two team members
+                  {forProduct ? (payment?.product?.title ?? product?.title ?? "Digital product") : forOrder ? (payment?.order?.serviceName ?? orderLabel ?? "For your order") : "Add funds to your balance"} · verified on the blockchain by two team members
                 </DialogDescription>
               </div>
               <button type="button" onClick={() => close(false)} aria-label="Close" className="grid size-9 shrink-0 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white">
@@ -450,7 +463,7 @@ export function CryptoCheckoutDialog({
             </div>
             <div className="mt-4 flex items-end justify-between gap-3">
               <div>
-                <p className="text-xs text-white/55">{forOrder ? "Order total" : "Amount"}</p>
+                <p className="text-xs text-white/55">{forProduct ? "Price" : forOrder ? "Order total" : "Amount"}</p>
                 <p className="font-heading text-3xl font-extrabold tabular-nums">{amount != null ? usd(amount / 100) : "—"}</p>
               </div>
               {payment ? (
@@ -571,7 +584,7 @@ export function RecentCryptoPayments({ version = 0 }: { version?: number }) {
               <p className="truncate text-sm font-semibold">
                 {usd(p.amountCents / 100)} <span className="font-normal text-muted-foreground">· {p.cryptoAmount} {p.option.asset}</span>
               </p>
-              <p className="truncate text-xs text-muted-foreground">{p.order ? `${p.order.serviceName}` : "Add funds"} · {formatDateTime(p.createdAt)}</p>
+              <p className="truncate text-xs text-muted-foreground">{p.order ? `${p.order.serviceName}` : p.product ? p.product.title : "Add funds"} · {formatDateTime(p.createdAt)}</p>
             </div>
             {p.stage === "awaiting_payment" ? (
               <button type="button" onClick={() => setOpen(p)} className="inline-flex h-8 items-center rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90">

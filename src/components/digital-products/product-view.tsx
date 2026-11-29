@@ -4,6 +4,7 @@ import { ShareBar } from "@/components/blog/article-tools";
 import { RichBody } from "@/components/blog/rich-body";
 import { ProductGallery } from "@/components/digital-products/gallery";
 import { ProductGrid } from "@/components/digital-products/product-card";
+import { ProductPurchase } from "@/components/digital-products/product-purchase";
 import { DIGITAL_PRODUCTS_PATH, type DigitalProduct, priceLabel, productCategoryName, productHref, relatedProducts } from "@/lib/digital-products";
 import { formatBytes } from "@/lib/digital-products/admin";
 import { absoluteUrl } from "@/lib/seo/site";
@@ -15,8 +16,9 @@ const primaryBtn =
   "group inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary px-5 text-[0.95rem] font-semibold text-primary-foreground shadow-[0_14px_30px_-14px_rgb(112_71_235/0.95)] transition-[background-color,transform] duration-200 hover:-translate-y-px hover:bg-primary/92 focus-visible:ring-3 focus-visible:ring-primary/35 focus-visible:outline-none motion-reduce:hover:translate-y-0";
 
 /**
- * What a visitor can do with a product. Purchasing is never open, so only free, released products offer
- * downloads (through the permission-checked endpoint, which asks visitors to sign in first).
+ * What a visitor can do with a product. Free, released products offer downloads (through the permission-checked
+ * endpoint, which asks visitors to sign in first). Paid, released products can be bought when checkout is open
+ * (DIGITAL-PURCHASE-01); the server decides, the page only shows what it says.
  */
 export type ProductState = "concept" | "coming_soon" | "free_download" | "paid_closed" | "released_unpriced";
 
@@ -32,7 +34,7 @@ const BADGE: Record<ProductState, { text: string; tone: "soon" | "live" }> = {
   concept: { text: "Coming soon, not available to buy yet", tone: "soon" },
   coming_soon: { text: "Coming soon", tone: "soon" },
   free_download: { text: "Free download", tone: "live" },
-  paid_closed: { text: "Released · purchasing isn't open yet", tone: "soon" },
+  paid_closed: { text: "Released", tone: "live" },
   released_unpriced: { text: "Released · pricing to be announced", tone: "soon" },
 };
 
@@ -170,6 +172,22 @@ export function ProductView({ product: p, products, preview, staffPreview = fals
                     {notify}
                     <p className="pt-1 text-center text-xs leading-relaxed text-muted-foreground">This free product&apos;s downloads aren&apos;t ready yet. The button above emails us so we can let you know.</p>
                   </>
+                ) : state === "paid_closed" && !staffPreview ? (
+                  <ProductPurchase
+                    slug={p.id}
+                    title={p.title}
+                    closed={
+                  <>
+                    {notify}
+                    <button type="button" disabled aria-describedby={id("buy-note")} className="inline-flex h-11 w-full cursor-not-allowed items-center justify-center gap-2 rounded-full border border-dashed text-sm font-semibold text-muted-foreground dark:border-white/15">
+                      <Lock className="size-4" aria-hidden /> Purchase unavailable
+                    </button>
+                    <p id={id("buy-note")} className="pt-1 text-center text-xs leading-relaxed text-muted-foreground">
+                      {state === "paid_closed" ? "This product can't be bought right now. Nothing can be charged. The button above emails us so we can let you know when it's available." : "Buying opens in a later phase. Nothing can be purchased or charged yet. The button above emails us so we can let you know."}
+                    </p>
+                  </>
+                    }
+                  />
                 ) : (
                   <>
                     {notify}

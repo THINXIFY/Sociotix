@@ -49,6 +49,7 @@ interface Row {
   badge: string;
   txid: string | null;
   forOrder: boolean;
+  forProduct?: boolean;
   submittedAt: string | null;
   requestedAt: string;
   reviewsDone: number;
@@ -78,6 +79,7 @@ interface Detail {
   lastCheck: Assessment | null;
   customer: { publicRef: string; accountRef: string; name: string; email: string };
   order: { serviceId: string; serviceName: string; platformName: string; quantity: number; link: string | null; totalCents: number; outcome: string | null; outcomeReason: string | null; reference: string | null } | null;
+  product: { title: string; slug: string; priceCents: number; reference: string | null; outcome: "pending" | "placed" | "not_placed"; outcomeReason: string | null } | null;
   reviews: { step: "first" | "second"; decision: "approve" | "reject"; evidence: Record<string, unknown>; decidedAt: string; by: string; mine: boolean }[];
   ledgerEntry: { id: string; kind: string; postedAt: string; idempotencyKey: string } | null;
   blockers: string[];
@@ -271,6 +273,7 @@ function Queue({ can }: { can: Can | null }) {
                   <span className="col-start-2 flex flex-wrap items-center gap-1.5 lg:col-start-auto">
                     <CryptoStageBadge stage={r.stage} />
                     {r.forOrder ? <span className="rounded-full bg-muted px-2 py-0.5 text-[0.66rem] font-bold">Order</span> : null}
+                    {r.forProduct ? <span className="rounded-full bg-muted px-2 py-0.5 text-[0.66rem] font-bold">Digital product</span> : null}
                     {r.reviewsDone === 1 && r.stage === "pending_verification" ? <span className="rounded-full bg-secondary px-2 py-0.5 text-[0.66rem] font-bold">Needs 2nd review</span> : null}
                   </span>
                 </button>
@@ -381,7 +384,7 @@ function PaymentSheet({ reference, can, onClose, onChanged }: { reference: strin
   const post = (path: string, body: object) => api<{ payment: Detail }>(`/api/admin/payments/crypto/${encodeURIComponent(reference!)}/${path}`, { method: "POST", body: JSON.stringify(body) }).then((r) => detail.set({ payment: r.payment }));
   const check = () => run("check", () => post("check", {}).then(() => setNow(Date.now())), "Blockchain checked.");
   const record = () => run("record", () => guard(() => post("record", { screenshotReviewed: true, acknowledge: acks, note: note || undefined })), "Recorded (review 1 of 2). A different staff member must re-check and approve before anything is credited.");
-  const approve = () => run("approve", () => guard(() => post("approve", { screenshotReviewed: true, acknowledge: acks, note: note || undefined })), `Approved. ${d ? cents(d.amountCents) : "The payment"} was credited${d?.order ? " and the order placed" : ""}.`);
+  const approve = () => run("approve", () => guard(() => post("approve", { screenshotReviewed: true, acknowledge: acks, note: note || undefined })), `Approved. ${d ? cents(d.amountCents) : "The payment"} was credited${d?.order ? " and the order placed" : d?.product ? " and the product unlocked" : ""}.`);
   const reject = () => run("reject", () => guard(() => post("reject", { reason })), "Rejected. The customer sees your reason; nothing was credited.");
 
   const soft = d?.lastCheck?.issues.filter((i) => !i.blocking) ?? [];
@@ -548,6 +551,19 @@ function PaymentSheet({ reference, can, onClose, onChanged }: { reference: strin
                       ["Quantity", d.order.quantity.toLocaleString("en-US")],
                       ["Link", d.order.link ?? "—"],
                       ["Outcome", d.order.outcome === "placed" ? `Placed${d.order.reference ? ` · ${d.order.reference}` : ""}` : d.order.outcome === "not_placed" ? `Not placed: ${d.order.outcomeReason ?? ""}` : "Placed when approved"],
+                    ]}
+                  />
+                </section>
+              ) : null}
+
+              {d.product ? (
+                <section aria-label="Digital product">
+                  <h3 className="mb-2 text-sm font-bold">Digital product paid by this payment</h3>
+                  <Rows
+                    rows={[
+                      ["Product", d.product.title],
+                      ["Price", cents(d.product.priceCents)],
+                      ["Outcome", d.product.outcome === "placed" ? `Unlocked${d.product.reference ? ` · ${d.product.reference}` : ""}` : d.product.outcome === "not_placed" ? `Not unlocked: ${d.product.outcomeReason ?? ""}` : "Unlocked when approved"],
                     ]}
                   />
                 </section>
