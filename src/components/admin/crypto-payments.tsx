@@ -2,10 +2,12 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, BadgeCheck, Ban, CircleAlert, CircleCheck, Clock3, ExternalLink, KeyRound, RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, TriangleAlert, Wallet, X } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { ArrowLeft, BadgeCheck, Ban, Check, ChevronDown, CircleAlert, CircleCheck, Clock3, Copy, ExternalLink, KeyRound, Power, RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, TriangleAlert, Wallet, X } from "lucide-react";
 import { CryptoNetworkBadge, CryptoStageBadge } from "@/components/dashboard/crypto-checkout";
 import { Pagination } from "@/components/dashboard/shared";
 import { CryptoIcon } from "@/components/dashboard/wallet-ui";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { CRYPTO_OPTION_IDS, CRYPTO_OPTIONS, type CryptoAssetSymbol, type CryptoOptionId, type CryptoPaymentStage } from "@/lib/crypto-payments";
 import { usd } from "@/lib/demo-account";
@@ -147,7 +149,11 @@ const primaryBtn = "inline-flex h-10 items-center gap-2 rounded-full bg-primary 
 const outlineBtn = "inline-flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-semibold hover:bg-muted focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none disabled:opacity-60";
 
 export function CryptoPayments() {
-  const [tab, setTab] = React.useState<"queue" | "held" | "wallets">("queue");
+  const params = useSearchParams();
+  const [tab, setTab] = React.useState<"queue" | "held" | "wallets">(() => {
+    const t = params.get("tab");
+    return t === "wallets" || t === "held" ? t : "queue";
+  });
   const options = useJson<{ switchedOn: boolean; envOn?: boolean; suspended?: boolean; options: OptionView[]; can: Can }>("/api/admin/payments/crypto/options");
   const can = options.data?.can ?? null;
   return (
@@ -832,51 +838,279 @@ function HeldCard({ h, can, onChanged }: { h: HeldItem; can: Can | null; onChang
 /*  Receiving wallets                                                         */
 /* -------------------------------------------------------------------------- */
 
-function Wallets({ state }: { state: ReturnType<typeof useJson<{ switchedOn: boolean; options: OptionView[]; can: Can }>> }) {
+type OptionsState = { switchedOn: boolean; envOn?: boolean; suspended?: boolean; options: OptionView[]; can: Can };
+
+/** First and last six characters highlighted, so comparing with a wallet app is quick. */
+function AddressParts({ address, className }: { address: string; className?: string }) {
+  if (address.length < 16) return <span className={cn("font-mono break-all", className)}>{address}</span>;
+  return (
+    <span className={cn("font-mono break-all", className)}>
+      <mark className="rounded bg-primary/15 px-0.5 font-bold text-foreground dark:bg-primary/30">{address.slice(0, 6)}</mark>
+      <span className="text-muted-foreground">{address.slice(6, -6)}</span>
+      <mark className="rounded bg-primary/15 px-0.5 font-bold text-foreground dark:bg-primary/30">{address.slice(-6)}</mark>
+    </span>
+  );
+}
+
+function CopyButton({ value, label = "Copy" }: { value: string; label?: string }) {
+  const [done, setDone] = React.useState(false);
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        navigator.clipboard?.writeText(value).then(
+          () => (setDone(true), window.setTimeout(() => setDone(false), 1400)),
+          () => undefined,
+        )
+      }
+      className="inline-flex h-7 items-center gap-1 rounded-full border bg-card px-2.5 text-xs font-semibold hover:bg-muted focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none"
+    >
+      {done ? <Check className="size-3.5 text-ok" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+      {done ? "Copied" : label}
+    </button>
+  );
+}
+
+/** Ready for one-step setup: valid address, and not one this person entered themselves (that needs a second person). */
+const canQuickSetup = (o: OptionView) => o.addressValid && !(o.addressSetByMe && !o.confirmed);
+
+function Wallets({ state }: { state: ReturnType<typeof useJson<OptionsState>> }) {
+  const [setup, setSetup] = React.useState<CryptoOptionId[] | null>(null);
   if (state.error)
     return (
       <Card role="alert" className="mt-4 px-6 py-12 text-center">
         <p className="font-semibold">Wallets didn&apos;t load</p>
         <p className="mt-1 text-sm text-muted-foreground">{state.error}</p>
+        <button type="button" onClick={state.reload} className={cn(outlineBtn, "mt-4")}>
+          <RotateCcw className="size-4" aria-hidden /> Try again
+        </button>
       </Card>
     );
   if (!state.data)
     return (
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2" aria-label="Loading wallets">
         {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="h-56 animate-pulse rounded-2xl bg-muted motion-reduce:animate-none" />
+          <div key={i} className="h-44 animate-pulse rounded-2xl bg-muted motion-reduce:animate-none" />
         ))}
       </div>
     );
-  const { options, can } = state.data;
+  const { options, can, switchedOn } = state.data;
+  const fullAccess = can.manage && can.approveDeposits && can.securitySettings;
+  const live = options.filter((o) => o.live).length;
+  const off = options.filter((o) => !o.enabled && canQuickSetup(o));
+  const update = (next: Omit<OptionsState, "can">) => state.set({ ...state.data!, ...next, can });
+
   return (
     <>
-      <p className="mt-4 flex max-w-3xl gap-2 text-sm text-muted-foreground">
-        <KeyRound className="mt-0.5 size-4 shrink-0" aria-hidden />A wallet goes live only when its address is confirmed by a second person, its ownership is verified, it&apos;s enabled here, and crypto payments are switched on for the deployment. Changing an address switches it off again.
-      </p>
+      <Card className="mt-4 overflow-hidden">
+        <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:p-6">
+          <span className={cn("grid size-12 shrink-0 place-items-center rounded-2xl", live ? "bg-ok-soft text-ok" : "bg-soon-soft text-soon")} aria-hidden>
+            {live ? <CircleCheck className="size-6" /> : <Wallet className="size-6" />}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="font-heading text-lg font-bold">
+              {live === options.length ? "All wallets are live" : live ? `${live} of ${options.length} wallets are live` : "No wallet is live yet"}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              {!switchedOn
+                ? "Crypto payments are switched off or suspended, so customers can't pay even with a wallet turned on. Check Launch controls."
+                : live === options.length
+                  ? "Customers can pay with every network below. Turn any wallet off with its switch."
+                  : "Customers see a wallet only when it's turned on. Turning one on takes a minute."}
+            </p>
+          </div>
+          {fullAccess && off.length ? (
+            <button type="button" onClick={() => setSetup(off.map((o) => o.id))} className={cn(primaryBtn, "h-11 shrink-0 justify-center px-5")}>
+              <Power className="size-4" aria-hidden /> Turn on {off.length === 1 ? "1 wallet" : `${off.length} wallets`}
+            </button>
+          ) : null}
+        </div>
+        {/* A one-line picture of all five. */}
+        <ul className="grid grid-cols-2 divide-x divide-y border-t sm:grid-cols-5 sm:divide-y-0">
+          {options.map((o) => (
+            <li key={o.id} className="flex items-center gap-2 px-4 py-3">
+              <CryptoIcon symbol={o.asset} chain={CRYPTO_OPTIONS[o.id].chain} className="size-7" />
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-semibold">{o.asset}</span>
+                <span className={cn("block text-xs font-semibold", o.live ? "text-ok" : "text-muted-foreground")}>{o.live ? "Live" : o.enabled ? "On · payments off" : "Off"}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </Card>
+
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         {options.map((o) => (
-          <WalletCard key={`${o.id}-${o.address}-${o.enabled}-${Boolean(o.confirmed)}-${Boolean(o.ownership)}`} o={o} can={can} onChanged={(next) => state.set({ ...state.data!, ...next, can })} />
+          <WalletCard key={`${o.id}-${o.address}-${o.enabled}-${Boolean(o.confirmed)}-${Boolean(o.ownership)}`} o={o} can={can} fullAccess={fullAccess} onSetup={() => setSetup([o.id])} onChanged={update} />
         ))}
       </div>
+
+      <p className="mt-4 flex max-w-3xl gap-2 text-xs text-muted-foreground">
+        <ShieldCheck className="mt-px size-4 shrink-0" aria-hidden />
+        Every change is recorded under your name. Changing an address switches that wallet off until a different staff member confirms the new one. Bank transfers, cards and PayPal stay off.
+      </p>
+
+      {setup ? <SetupDialog options={options} initial={setup} onClose={() => setSetup(null)} onDone={update} /> : null}
     </>
   );
 }
 
-function Chip({ ok, children }: { ok: boolean; children: React.ReactNode }) {
+function SetupDialog({ options, initial, onClose, onDone }: { options: OptionView[]; initial: CryptoOptionId[]; onClose: () => void; onDone: (next: Omit<OptionsState, "can">) => void }) {
+  const candidates = options.filter((o) => !o.enabled && canQuickSetup(o));
+  const [chosen, setChosen] = React.useState<Set<CryptoOptionId>>(() => new Set(initial));
+  const [matches, setMatches] = React.useState(false);
+  const [controls, setControls] = React.useState(false);
+  const [note, setNote] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const [done, setDone] = React.useState<number | null>(null);
+  const { guard, dialog } = useReauth();
+  const list = candidates.filter((o) => initial.length > 1 || initial.includes(o.id));
+  const count = list.filter((o) => chosen.has(o.id)).length;
+
+  const toggle = (id: CryptoOptionId) =>
+    setChosen((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await guard(async () => {
+        const ids = list.filter((o) => chosen.has(o.id)).map((o) => o.id);
+        const res = await api<Omit<OptionsState, "can">>("/api/admin/payments/crypto/options/setup", { method: "POST", body: JSON.stringify({ ids, addressesMatch: true, controlsWallets: true, note }) });
+        onDone(res);
+        setDone(ids.length);
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "That didn't work.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <span className={cn("inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-[0.7rem] font-bold", ok ? "bg-lime/25 text-graphite dark:text-lime" : "bg-muted text-muted-foreground")}>
-      {ok ? <CircleCheck className="size-3.5" aria-hidden /> : <Clock3 className="size-3.5" aria-hidden />}
-      {children}
-    </span>
+    <>
+      <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto p-0 sm:max-w-xl">
+          {done !== null ? (
+            <div className="flex flex-col items-center px-6 py-10 text-center">
+              <span className="grid size-14 place-items-center rounded-full bg-ok-soft text-ok" aria-hidden>
+                <CircleCheck className="size-7" />
+              </span>
+              <DialogTitle className="mt-4 font-heading text-xl font-bold">{done === 1 ? "Wallet is on" : `${done} wallets are on`}</DialogTitle>
+              <DialogDescription className="mt-1 max-w-sm text-sm text-muted-foreground">Customers can now choose {done === 1 ? "it" : "them"} under Add funds → Crypto, with the QR code, address and exact amount.</DialogDescription>
+              <button type="button" onClick={onClose} className={cn(primaryBtn, "mt-6")}>
+                Done
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="border-b px-5 py-4">
+                <DialogTitle className="font-heading text-lg font-bold">Turn on {list.length === 1 ? `${list[0]!.asset} · ${list[0]!.networkLabel}` : "crypto wallets"}</DialogTitle>
+                <DialogDescription className="mt-0.5 text-sm text-muted-foreground">Check each address against your own wallet app, confirm once, and they go live for customers.</DialogDescription>
+              </div>
+              <div className="space-y-4 px-5 py-4">
+                <ol className="space-y-1.5 rounded-xl bg-muted/40 p-3.5 text-sm">
+                  <li className="flex gap-2">
+                    <span className="grid size-5 shrink-0 place-items-center rounded-full bg-primary text-[0.68rem] font-bold text-primary-foreground">1</span>Open your wallet app and go to <b>Receive</b> for each network.
+                  </li>
+                  <li className="flex gap-2">
+                    <span className="grid size-5 shrink-0 place-items-center rounded-full bg-primary text-[0.68rem] font-bold text-primary-foreground">2</span>Check the highlighted first and last characters match.
+                  </li>
+                  <li className="flex gap-2">
+                    <span className="grid size-5 shrink-0 place-items-center rounded-full bg-primary text-[0.68rem] font-bold text-primary-foreground">3</span>Tick the two boxes below and turn them on.
+                  </li>
+                </ol>
+
+                <fieldset>
+                  <legend className="sr-only">Wallets to turn on</legend>
+                  <ul className="space-y-2">
+                    {list.map((o) => (
+                      <li key={o.id}>
+                        <label className={cn("flex cursor-pointer gap-3 rounded-xl border p-3 transition-colors has-focus-visible:ring-3 has-focus-visible:ring-primary/30", chosen.has(o.id) ? "border-primary/50 bg-primary/[0.04] dark:bg-primary/10" : "opacity-70 hover:bg-muted/40")}>
+                          <input type="checkbox" checked={chosen.has(o.id)} onChange={() => toggle(o.id)} className="mt-1 size-4 shrink-0 accent-[var(--primary)]" />
+                          <span className="min-w-0 flex-1">
+                            <span className="flex flex-wrap items-center gap-2">
+                              <CryptoIcon symbol={o.asset} chain={CRYPTO_OPTIONS[o.id].chain} className="size-6" />
+                              <span className="text-sm font-bold">{o.asset}</span>
+                              <span className="text-xs font-semibold text-muted-foreground">{o.networkLabel}</span>
+                            </span>
+                            <AddressParts address={o.address} className="mt-1.5 block text-[0.8rem]" />
+                            <span className="mt-1.5 flex flex-wrap gap-2">
+                              <CopyButton value={o.address} />
+                              <a href={o.explorerUrl} target="_blank" rel="noopener noreferrer" className="inline-flex h-7 items-center gap-1 rounded-full border bg-card px-2.5 text-xs font-semibold hover:bg-muted">
+                                Explorer <ExternalLink className="size-3" aria-hidden />
+                              </a>
+                            </span>
+                          </span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                </fieldset>
+                {options.some((o) => !o.enabled && !canQuickSetup(o)) ? (
+                  <p className="flex gap-2 text-xs text-muted-foreground">
+                    <CircleAlert className="mt-px size-3.5 shrink-0 text-soon" aria-hidden />
+                    {options
+                      .filter((o) => !o.enabled && !canQuickSetup(o))
+                      .map((o) => o.asset)
+                      .join(", ")}{" "}
+                    {options.filter((o) => !o.enabled && !canQuickSetup(o)).length === 1 ? "isn't" : "aren't"} listed: you changed that address yourself, so another staff member must confirm it first.
+                  </p>
+                ) : null}
+
+                <div className="space-y-2.5 rounded-xl border p-3.5">
+                  <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+                    <input type="checkbox" checked={matches} onChange={(e) => setMatches(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]" />
+                    <span>I compared {count === 1 ? "this address" : "each address"} with the Receive screen of my own wallet app, and {count === 1 ? "it matches" : "they match"}.</span>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+                    <input type="checkbox" checked={controls} onChange={(e) => setControls(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]" />
+                    <span>Sociotix controls {count === 1 ? "this wallet" : "these wallets"}: we hold the recovery phrase safely, outside this website.</span>
+                  </label>
+                  <details className="text-sm">
+                    <summary className="cursor-pointer text-xs font-semibold text-muted-foreground">Add a note (optional)</summary>
+                    <TextArea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={300} placeholder="For example: checked in Trust Wallet on my phone." aria-label="Note" className="mt-2" />
+                  </details>
+                  <p className="flex gap-1.5 text-xs text-destructive">
+                    <ShieldAlert className="mt-px size-3.5 shrink-0" aria-hidden /> Never type a private key or recovery phrase anywhere on this website.
+                  </p>
+                </div>
+
+                {error ? (
+                  <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm">
+                    {error}
+                  </p>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t bg-muted/30 px-5 py-3.5">
+                <button type="button" onClick={onClose} disabled={busy} className={outlineBtn}>
+                  Cancel
+                </button>
+                <button type="button" onClick={submit} disabled={busy || !count || !matches || !controls} className={primaryBtn}>
+                  <Power className="size-4" aria-hidden /> {busy ? "Turning on…" : count === 1 ? "Turn on wallet" : `Turn on ${count} wallets`}
+                </button>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+      {dialog}
+    </>
   );
 }
 
-function WalletCard({ o, can, onChanged }: { o: OptionView; can: Can; onChanged: (next: { switchedOn: boolean; options: OptionView[] }) => void }) {
+function WalletCard({ o, can, fullAccess, onSetup, onChanged }: { o: OptionView; can: Can; fullAccess: boolean; onSetup: () => void; onChanged: (next: Omit<OptionsState, "can">) => void }) {
   const { guard, dialog } = useReauth();
-  const [mode, setMode] = React.useState<"none" | "address" | "confirm" | "ownership" | "settings">("none");
+  const [mode, setMode] = React.useState<"none" | "address" | "confirm" | "ownership">("none");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [saved, setSaved] = React.useState<string | null>(null);
   const [address, setAddress] = React.useState("");
   const [method, setMethod] = React.useState("signed_message");
   const [evidence, setEvidence] = React.useState("");
@@ -884,14 +1118,18 @@ function WalletCard({ o, can, onChanged }: { o: OptionView; can: Can; onChanged:
   const [minUsd, setMinUsd] = React.useState(String(o.minCents / 100));
   const [maxUsd, setMaxUsd] = React.useState(String(o.maxCents / 100));
   const [confs, setConfs] = React.useState(String(o.confirmations));
+  const ready = Boolean(o.confirmed && o.ownership);
+  const limitsDirty = minUsd !== String(o.minCents / 100) || maxUsd !== String(o.maxCents / 100) || confs !== String(o.confirmations);
 
-  const send = async (path: string, body: object) => {
+  const send = async (path: string, body: object, ok?: string) => {
     setBusy(true);
     setError(null);
+    setSaved(null);
     try {
       await guard(async () => {
-        const res = await api<{ switchedOn: boolean; options: OptionView[] }>(`/api/admin/payments/crypto/options/${o.id}/${path}`, { method: "POST", body: JSON.stringify(body) });
+        const res = await api<Omit<OptionsState, "can">>(`/api/admin/payments/crypto/options/${o.id}/${path}`, { method: "POST", body: JSON.stringify(body) });
         setMode("none");
+        if (ok) setSaved(ok);
         onChanged(res);
       });
     } catch (e) {
@@ -901,8 +1139,16 @@ function WalletCard({ o, can, onChanged }: { o: OptionView; can: Can; onChanged:
     }
   };
 
+  // The switch: off → on goes through setup when the wallet isn't confirmed and verified yet.
+  const flip = () => {
+    if (o.enabled) return void send("settings", { enabled: false });
+    if (ready && can.manage) return void send("settings", { enabled: true });
+    if (fullAccess && canQuickSetup(o)) return onSetup();
+  };
+  const switchable = o.enabled ? can.manage : (ready && can.manage) || (fullAccess && canQuickSetup(o));
+
   return (
-    <Card className="flex flex-col p-4 sm:p-5">
+    <Card className={cn("flex flex-col p-4 sm:p-5", o.live && "ring-1 ring-ok/30")}>
       <div className="flex items-start gap-3">
         <CryptoIcon symbol={o.asset} chain={CRYPTO_OPTIONS[o.id].chain} className="size-11" />
         <div className="min-w-0 flex-1">
@@ -911,148 +1157,181 @@ function WalletCard({ o, can, onChanged }: { o: OptionView; can: Can; onChanged:
           </p>
           <p className="text-sm text-muted-foreground">{o.networkLabel}</p>
         </div>
-        <span className={cn("inline-flex h-7 items-center rounded-full px-3 text-xs font-bold", o.live ? "bg-lime/25 text-graphite dark:text-lime" : o.enabled ? "bg-secondary text-secondary-foreground" : "bg-muted text-muted-foreground")}>{o.live ? "Live" : o.enabled ? "Enabled · deployment off" : "Off"}</span>
+        <label className={cn("flex shrink-0 items-center gap-2.5", switchable && !busy ? "cursor-pointer" : "cursor-not-allowed opacity-60")}>
+          <span className={cn("text-xs font-bold", o.live ? "text-ok" : "text-muted-foreground")}>{o.live ? "Live" : o.enabled ? "On · payments off" : "Off"}</span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={o.enabled}
+            aria-label={`${o.asset} ${o.networkLabel}: ${o.enabled ? "turn off" : "turn on"}`}
+            disabled={!switchable || busy}
+            onClick={flip}
+            className={cn(
+              "relative h-7 w-12 rounded-full transition-colors focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none",
+              o.enabled ? "bg-ok" : "bg-muted-foreground/30",
+            )}
+          >
+            <span className={cn("absolute top-1 left-1 size-5 rounded-full bg-white shadow transition-transform motion-reduce:transition-none", o.enabled && "translate-x-5")} />
+          </button>
+        </label>
       </div>
 
       <div className="mt-4 rounded-xl border bg-muted/25 p-3">
-        <p className="text-xs font-semibold text-muted-foreground">Receiving address</p>
-        <p className="mt-1 font-mono text-[0.82rem] font-semibold break-all">{o.address}</p>
-        <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          <a href={o.explorerUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-semibold text-primary hover:underline">
-            View on explorer <ExternalLink className="size-3" aria-hidden />
-          </a>
-          <span>
-            Set {formatDateTime(o.addressSetAt)} by {o.addressSetBy}
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-semibold text-muted-foreground">Receiving address</p>
+          <span className="flex gap-1.5">
+            <CopyButton value={o.address} />
+            <a href={o.explorerUrl} target="_blank" rel="noopener noreferrer" className="inline-flex h-7 items-center gap-1 rounded-full border bg-card px-2.5 text-xs font-semibold hover:bg-muted">
+              Explorer <ExternalLink className="size-3" aria-hidden />
+            </a>
           </span>
+        </div>
+        <AddressParts address={o.address} className="mt-1.5 block text-[0.82rem]" />
+      </div>
+
+      <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <span>
+          Limits <b className="text-foreground">{cents(o.minCents)}–{cents(o.maxCents)}</b>
+        </span>
+        <span>
+          <b className="text-foreground">{o.confirmations}</b> confirmations
+        </span>
+        <span className={cn("inline-flex items-center gap-1", ready ? "text-ok" : "")}>
+          {ready ? <BadgeCheck className="size-3.5" aria-hidden /> : <Clock3 className="size-3.5" aria-hidden />}
+          {ready ? `Verified by ${o.ownership!.by}` : "Not verified yet"}
+        </span>
+      </p>
+
+      {!o.enabled && !ready ? (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-soon-soft/50 px-3 py-2.5">
+          <p className="text-xs font-medium text-soon">
+            {fullAccess && canQuickSetup(o) ? "Not on yet. Check the address and turn it on in one step." : (o.blockers.find((b) => !b.includes("deployment")) ?? "Waiting for setup.")}
+          </p>
+          {fullAccess && canQuickSetup(o) ? (
+            <button type="button" onClick={onSetup} className={cn(primaryBtn, "h-8 px-3 text-xs")}>
+              <Power className="size-3.5" aria-hidden /> Turn on
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {saved ? (
+        <p role="status" className="mt-3 rounded-xl bg-ok-soft px-3 py-2 text-xs font-semibold text-ok">
+          {saved}
         </p>
-      </div>
-
-      <div className="mt-3 flex flex-wrap gap-1.5">
-        <Chip ok={o.addressValid}>Checksum valid</Chip>
-        <Chip ok={Boolean(o.confirmed)}>{o.confirmed ? `Confirmed by ${o.confirmed.by}` : "Not confirmed"}</Chip>
-        <Chip ok={Boolean(o.ownership)}>{o.ownership ? `Ownership verified by ${o.ownership.by}` : "Ownership not verified"}</Chip>
-      </div>
-
-      <dl className="mt-3 grid grid-cols-3 gap-2 text-sm">
-        {[
-          ["Minimum", cents(o.minCents)],
-          ["Maximum", cents(o.maxCents)],
-          ["Confirmations", String(o.confirmations)],
-        ].map(([k, v]) => (
-          <div key={k} className="rounded-xl border px-3 py-2">
-            <dt className="text-xs text-muted-foreground">{k}</dt>
-            <dd className="font-semibold tabular-nums">{v}</dd>
-          </div>
-        ))}
-      </dl>
-
-      {o.blockers.length && !o.live ? (
-        <ul className="mt-3 space-y-1">
-          {o.blockers.map((b) => (
-            <li key={b} className="flex gap-2 text-xs text-muted-foreground">
-              <CircleAlert className="mt-px size-3.5 shrink-0 text-soon" aria-hidden />
-              {b}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-
-      <div className="mt-4 flex flex-wrap gap-2">
-        {!o.confirmed && can.approveDeposits && !o.addressSetByMe ? (
-          <button type="button" onClick={() => setMode("confirm")} className={outlineBtn}>
-            <BadgeCheck className="size-4" aria-hidden /> Confirm address
-          </button>
-        ) : null}
-        {!o.ownership && can.securitySettings ? (
-          <button type="button" onClick={() => setMode("ownership")} className={outlineBtn}>
-            <KeyRound className="size-4" aria-hidden /> Verify ownership
-          </button>
-        ) : null}
-        {can.manage ? (
-          <button type="button" onClick={() => setMode("settings")} className={outlineBtn}>
-            Limits &amp; availability
-          </button>
-        ) : null}
-        {can.securitySettings ? (
-          <button type="button" onClick={() => setMode("address")} className={cn(outlineBtn, "text-muted-foreground")}>
-            Change address
-          </button>
-        ) : null}
-      </div>
-
-      {mode === "confirm" ? (
-        <div className="mt-3 space-y-2 rounded-xl border p-3">
-          <label htmlFor={`conf-${o.id}`} className="text-sm font-semibold">
-            Paste the address from the wallet itself (not from this page)
-          </label>
-          <TextInput id={`conf-${o.id}`} value={address} onChange={(e) => setAddress(e.target.value)} spellCheck={false} className="font-mono text-[0.82rem]" />
-          <button type="button" disabled={busy || address.trim().length < 20} onClick={() => send("confirm", { address })} className={primaryBtn}>
-            {busy ? "Confirming…" : "Confirm it matches"}
-          </button>
-        </div>
-      ) : null}
-      {mode === "ownership" ? (
-        <div className="mt-3 space-y-2 rounded-xl border p-3">
-          <SelectInput aria-label="Evidence type" value={method} onChange={(e) => setMethod(e.target.value)} className="h-10">
-            <option value="signed_message">Signed a message with this wallet</option>
-            <option value="outgoing_test_transfer">Sent a test transfer out of this wallet</option>
-            <option value="custody_statement">Custodian / exchange account statement</option>
-          </SelectInput>
-          <TextArea value={evidence} onChange={(e) => setEvidence(e.target.value)} rows={3} maxLength={400} placeholder="What you checked, e.g. the signed text and where it was verified, or the test transfer's hash." aria-label="Evidence" />
-          <p className="flex gap-1.5 text-xs text-destructive">
-            <ShieldAlert className="mt-px size-3.5 shrink-0" aria-hidden /> Never enter a private key, seed phrase or recovery phrase.
-          </p>
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" checked={attest} onChange={(e) => setAttest(e.target.checked)} className="mt-0.5 size-4" />I checked this myself, and Sociotix controls this wallet.
-          </label>
-          <button type="button" disabled={busy || evidence.trim().length < 10 || !attest} onClick={() => send("ownership", { method, evidence, attest: true })} className={primaryBtn}>
-            {busy ? "Saving…" : "Record ownership verification"}
-          </button>
-        </div>
-      ) : null}
-      {mode === "settings" ? (
-        <div className="mt-3 space-y-2 rounded-xl border p-3">
-          <div className="grid grid-cols-3 gap-2">
-            <label className="text-xs font-semibold">
-              Min (USD)
-              <TextInput inputMode="decimal" value={minUsd} onChange={(e) => setMinUsd(e.target.value)} className="mt-1" />
-            </label>
-            <label className="text-xs font-semibold">
-              Max (USD)
-              <TextInput inputMode="decimal" value={maxUsd} onChange={(e) => setMaxUsd(e.target.value)} className="mt-1" />
-            </label>
-            <label className="text-xs font-semibold">
-              Confirmations
-              <TextInput inputMode="numeric" value={confs} onChange={(e) => setConfs(e.target.value)} className="mt-1" />
-            </label>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {o.networkLabel}: {o.confirmationBounds.min}–{o.confirmationBounds.max} confirmations.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={busy} onClick={() => send("settings", { minCents: Math.round(Number(minUsd) * 100), maxCents: Math.round(Number(maxUsd) * 100), confirmations: Number(confs) })} className={outlineBtn}>
-              Save limits
-            </button>
-            <button type="button" disabled={busy || (!o.enabled && !o.canEnable)} onClick={() => send("settings", { enabled: !o.enabled })} className={o.enabled ? outlineBtn : primaryBtn}>
-              {o.enabled ? "Switch off" : "Enable this wallet"}
-            </button>
-          </div>
-        </div>
-      ) : null}
-      {mode === "address" ? (
-        <div className="mt-3 space-y-2 rounded-xl border border-soon/40 p-3">
-          <p className="text-xs text-muted-foreground">The new address is checked (checksum) and the wallet switches off until a different person confirms it and ownership is verified again.</p>
-          <TextInput value={address} onChange={(e) => setAddress(e.target.value)} spellCheck={false} placeholder="New receiving address" className="font-mono text-[0.82rem]" aria-label="New receiving address" />
-          <button type="button" disabled={busy || address.trim().length < 20} onClick={() => send("address", { address })} className={primaryBtn}>
-            {busy ? "Saving…" : "Replace address"}
-          </button>
-        </div>
       ) : null}
       {error ? (
         <p role="alert" className="mt-3 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm">
           {error}
         </p>
       ) : null}
+
+      <details className="group mt-3 border-t pt-3">
+        <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+          Limits, address and history
+          <ChevronDown className="size-4 transition-transform group-open:rotate-180" aria-hidden />
+        </summary>
+        <div className="mt-3 space-y-3">
+          {can.manage ? (
+            <div className="space-y-2">
+              <div className="grid grid-cols-3 gap-2">
+                <label className="text-xs font-semibold">
+                  Min (USD)
+                  <TextInput inputMode="decimal" value={minUsd} onChange={(e) => setMinUsd(e.target.value)} className="mt-1" />
+                </label>
+                <label className="text-xs font-semibold">
+                  Max (USD)
+                  <TextInput inputMode="decimal" value={maxUsd} onChange={(e) => setMaxUsd(e.target.value)} className="mt-1" />
+                </label>
+                <label className="text-xs font-semibold">
+                  Confirmations
+                  <TextInput inputMode="numeric" value={confs} onChange={(e) => setConfs(e.target.value)} className="mt-1" />
+                </label>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" disabled={busy || !limitsDirty} onClick={() => send("settings", { minCents: Math.round(Number(minUsd) * 100), maxCents: Math.round(Number(maxUsd) * 100), confirmations: Number(confs) }, "Limits saved.")} className={cn(outlineBtn, "h-9")}>
+                  Save limits
+                </button>
+                <span className="text-xs text-muted-foreground">
+                  {o.networkLabel}: {o.confirmationBounds.min}–{o.confirmationBounds.max} confirmations.
+                </span>
+              </div>
+            </div>
+          ) : null}
+
+          <dl className="divide-y rounded-xl border text-xs">
+            {(
+              [
+                ["Address set", `${formatDateTime(o.addressSetAt)} · ${o.addressSetBy}`],
+                ["Address confirmed", o.confirmed ? `${formatDateTime(o.confirmed.at)} · ${o.confirmed.by}` : "Not yet"],
+                ["Ownership", o.ownership ? `${formatDateTime(o.ownership.at)} · ${o.ownership.by}${o.ownership.evidence ? ` · ${o.ownership.evidence}` : ""}` : "Not verified yet"],
+                ["Address checksum", o.addressValid ? "Valid" : "Invalid"],
+              ] as const
+            ).map(([k, v]) => (
+              <div key={k} className="flex justify-between gap-3 px-3 py-2">
+                <dt className="shrink-0 text-muted-foreground">{k}</dt>
+                <dd className="min-w-0 text-end font-medium break-words">{v}</dd>
+              </div>
+            ))}
+          </dl>
+
+          <div className="flex flex-wrap gap-2">
+            {/* The separate steps stay available, e.g. for a second staff member confirming a changed address. */}
+            {!o.confirmed && can.approveDeposits && !o.addressSetByMe && !fullAccess ? (
+              <button type="button" onClick={() => setMode("confirm")} className={cn(outlineBtn, "h-9")}>
+                <BadgeCheck className="size-4" aria-hidden /> Confirm address
+              </button>
+            ) : null}
+            {!o.ownership && can.securitySettings && !fullAccess ? (
+              <button type="button" onClick={() => setMode("ownership")} className={cn(outlineBtn, "h-9")}>
+                <KeyRound className="size-4" aria-hidden /> Verify ownership
+              </button>
+            ) : null}
+            {can.securitySettings ? (
+              <button type="button" onClick={() => setMode(mode === "address" ? "none" : "address")} className={cn(outlineBtn, "h-9 text-muted-foreground")}>
+                Change address
+              </button>
+            ) : null}
+          </div>
+
+          {mode === "confirm" ? (
+            <div className="space-y-2 rounded-xl border p-3">
+              <label htmlFor={`conf-${o.id}`} className="text-sm font-semibold">
+                Paste the address from the wallet itself (not from this page)
+              </label>
+              <TextInput id={`conf-${o.id}`} value={address} onChange={(e) => setAddress(e.target.value)} spellCheck={false} className="font-mono text-[0.82rem]" />
+              <button type="button" disabled={busy || address.trim().length < 20} onClick={() => send("confirm", { address }, "Address confirmed.")} className={primaryBtn}>
+                {busy ? "Confirming…" : "Confirm it matches"}
+              </button>
+            </div>
+          ) : null}
+          {mode === "ownership" ? (
+            <div className="space-y-2 rounded-xl border p-3">
+              <SelectInput aria-label="Evidence type" value={method} onChange={(e) => setMethod(e.target.value)} className="h-10">
+                <option value="signed_message">Signed a message with this wallet</option>
+                <option value="outgoing_test_transfer">Sent a test transfer out of this wallet</option>
+                <option value="custody_statement">Custodian / exchange account statement</option>
+              </SelectInput>
+              <TextArea value={evidence} onChange={(e) => setEvidence(e.target.value)} rows={3} maxLength={400} placeholder="What you checked, e.g. the test transfer's hash." aria-label="Evidence" />
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" checked={attest} onChange={(e) => setAttest(e.target.checked)} className="mt-0.5 size-4" />I checked this myself, and Sociotix controls this wallet.
+              </label>
+              <button type="button" disabled={busy || evidence.trim().length < 10 || !attest} onClick={() => send("ownership", { method, evidence, attest: true }, "Ownership recorded.")} className={primaryBtn}>
+                {busy ? "Saving…" : "Record ownership"}
+              </button>
+            </div>
+          ) : null}
+          {mode === "address" ? (
+            <div className="space-y-2 rounded-xl border border-soon/40 p-3">
+              <p className="text-xs text-muted-foreground">The wallet switches off until a different staff member confirms the new address.</p>
+              <TextInput value={address} onChange={(e) => setAddress(e.target.value)} spellCheck={false} placeholder="New receiving address" className="font-mono text-[0.82rem]" aria-label="New receiving address" />
+              <button type="button" disabled={busy || address.trim().length < 20} onClick={() => send("address", { address }, "Address replaced. It's off until someone else confirms it.")} className={primaryBtn}>
+                {busy ? "Saving…" : "Replace address"}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </details>
       {dialog}
     </Card>
   );

@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { clientInfo, getStaffSession } from "@/server/auth";
 import { type ActionState, clearSessionCookie, formString, safeNext, setSessionCookie, toActionState } from "@/server/auth/cookies";
 import { revokeSession } from "@/server/auth/sessions";
-import { completeStaffSetup, confirmMfaEnrollment, loginStaff, verifyMfa } from "@/server/auth/staff";
+import { completeStaffSetup, confirmMfaEnrollment, loginStaff, setStaffPin, verifyMfa } from "@/server/auth/staff";
 import { getDb } from "@/server/db/client";
 
 /** Staff sign-in, setup and MFA server actions. */
@@ -42,6 +42,20 @@ export async function confirmEnrollmentAction(_prev: ActionState, fd: FormData):
     if (!ctx) return { error: SESSION_ENDED };
     const r = await confirmMfaEnrollment(getDb(), ctx.session, formString(fd, "code", 20), await clientInfo());
     await setSessionCookie("staff", r.session.token, r.session.expiresAt);
+    // Shown once on this response only; never stored in plain text.
+    return { done: true, data: { codes: r.recoveryCodes } };
+  } catch (e) {
+    return toActionState(e);
+  }
+}
+
+/** First-time setup with a 5-digit PIN instead of an authenticator app. */
+export async function enrollPinAction(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  try {
+    const ctx = await getStaffSession();
+    if (!ctx) return { error: SESSION_ENDED };
+    const r = await setStaffPin(getDb(), ctx.session, { pin: formString(fd, "pin", 10), confirm: formString(fd, "confirm", 10) }, await clientInfo());
+    if (r.session) await setSessionCookie("staff", r.session.token, r.session.expiresAt);
     // Shown once on this response only; never stored in plain text.
     return { done: true, data: { codes: r.recoveryCodes } };
   } catch (e) {

@@ -27,7 +27,7 @@ const minutes = (ms: number) => Math.round(ms / 60_000);
 
 export async function settingsOverview(db: Db, env: Env, access: RoleAccess) {
   const staffView = allows(access, "staff:view");
-  const [reporting, checkout, catalog, providers, ai, staff, recent] = await Promise.all([
+  const [reporting, checkout, catalog, providers, ai, staff, recent, wallets] = await Promise.all([
     loadReporting(db),
     checkoutEnabled(db),
     catalogCounts(db),
@@ -44,8 +44,15 @@ export async function settingsOverview(db: Db, env: Env, access: RoleAccess) {
     rows<{ id: string; action: string; actor: string | null; at: Date }>(
       db,
       sql`select l.id, l.action, u.name as actor, l.at from audit_log l left join users u on u.id = l.actor_user_id
-           where l.actor_type = 'staff' and (l.action like 'settings.%' or l.action like 'ai_control.%' or l.action like 'staff.%' or l.action = 'referral.program_saved' or l.action = 'report.exported')
+           where l.actor_type = 'staff' and (l.action like 'settings.%' or l.action like 'ai_control.%' or l.action like 'staff.%' or l.action = 'referral.program_saved' or l.action = 'report.exported' or l.action = 'customers.exported')
            order by l.at desc limit 8`,
+    ),
+    // Receiving wallets for crypto: counts only, never an address.
+    rows<{ total: string; enabled: string; ready: string }>(
+      db,
+      sql`select count(*)::text as total, count(*) filter (where enabled)::text as enabled,
+                 count(*) filter (where address_confirmed_at is not null and ownership_verified_at is not null)::text as ready
+            from crypto_payment_options`,
     ),
   ]);
   const methods = methodReadiness(env);
@@ -67,6 +74,7 @@ export async function settingsOverview(db: Db, env: Env, access: RoleAccess) {
     financial: {
       revenuePolicy: env.REVENUE_RECOGNITION_POLICY,
       paymentMethods: methods.map((m) => ({ id: m.id, name: m.name, configured: m.configured, accepting: m.acceptingRequests })),
+      cryptoWallets: { total: Number(wallets[0]?.total ?? 0), enabled: Number(wallets[0]?.enabled ?? 0), ready: Number(wallets[0]?.ready ?? 0) },
     },
     integrations: {
       ai: {

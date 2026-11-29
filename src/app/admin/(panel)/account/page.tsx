@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { PasswordPanel, SessionsPanel, TwoStepPanel } from "@/components/auth/account-security";
 import { requireStaffSession } from "@/server/auth";
 import { sessionRows } from "@/server/auth/session-view";
-import { recoveryCodesRemaining } from "@/server/auth/staff";
+import { recoveryCodesRemaining, secondStepMethods } from "@/server/auth/staff";
 import { getDb } from "@/server/db/client";
 
 export const metadata: Metadata = { title: "Account & security" };
@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "Account & security" };
 async function Content({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams;
   const ctx = await requireStaffSession();
-  const [rows, remaining] = await Promise.all([sessionRows(ctx.session.userId, "staff", ctx.session.id), recoveryCodesRemaining(getDb(), ctx.session.userId)]);
+  const [rows, remaining, methods] = await Promise.all([sessionRows(ctx.session.userId, "staff", ctx.session.id), recoveryCodesRemaining(getDb(), ctx.session.userId), secondStepMethods(getDb(), ctx.session.userId)]);
   return (
     <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
       <header>
@@ -22,7 +22,7 @@ async function Content({ searchParams }: { searchParams: Promise<Record<string, 
         </p>
       </header>
       <div className="mt-6 space-y-5">
-        <TwoStepPanel remaining={remaining} low={sp.codes === "low"} />
+        <TwoStepPanel remaining={remaining} low={sp.codes === "low"} methods={methods} />
         <SessionsPanel kind="staff" sessions={rows} />
         <PasswordPanel kind="staff" />
       </div>

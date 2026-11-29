@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { ANALYTICS_CSP, UNTRACKED_PREFIXES } from "./src/lib/analytics";
 import { REFUND_POLICY_ALIASES, REFUNDS_ANCHOR, TERMS_PATH, termsPublished } from "./src/lib/legal/terms";
 
 const isDev = process.env.NODE_ENV === "development";
@@ -13,20 +14,31 @@ const isDev = process.env.NODE_ENV === "development";
  * shells that cacheComponents serves, so it would block Next.js's own bootstrap scripts
  * (verified in 5I-B). See docs/backend/PHASE_5I_B_LAUNCH_READINESS_REPORT.md, section D.
  */
-export const CONTENT_SECURITY_POLICY = [
-  "frame-ancestors 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  "object-src 'none'",
-  "script-src-attr 'none'",
-  `connect-src 'self'${isDev ? " ws:" : ""}`,
-  "img-src 'self' data: blob:",
-  "font-src 'self'",
-  "media-src 'self'",
-  "frame-src 'none'",
-  "worker-src 'self' blob:",
-  "manifest-src 'self'",
-].join("; ");
+function csp(extra: { connect?: readonly string[]; img?: readonly string[] } = {}) {
+  return [
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "object-src 'none'",
+    "script-src-attr 'none'",
+    ["connect-src 'self'", ...(isDev ? ["ws:"] : []), ...(extra.connect ?? [])].join(" "),
+    ["img-src 'self' data: blob:", ...(extra.img ?? [])].join(" "),
+    "font-src 'self'",
+    "media-src 'self'",
+    "frame-src 'none'",
+    "worker-src 'self' blob:",
+    "manifest-src 'self'",
+  ].join("; ");
+}
+export const CONTENT_SECURITY_POLICY = csp();
+
+/**
+ * ANALYTICS-01: public pages may also reach Google Tag Manager / Google Analytics (loaded only after consent, on
+ * the production host). Admin, dashboard, sign-in and API routes keep the strict policy above.
+ */
+export const PUBLIC_CONTENT_SECURITY_POLICY = csp({ connect: ANALYTICS_CSP.connect, img: ANALYTICS_CSP.img });
+/** Every path except the untracked ones (each matched as a whole first segment). */
+export const PUBLIC_PATHS_SOURCE = `/:path((?!(?:${UNTRACKED_PREFIXES.map((p) => p.slice(1)).join("|")})(?:/|$)).*)`;
 
 /** Security headers for every response. HSTS is sent only from production builds. */
 const SECURITY_HEADERS = [
@@ -48,6 +60,8 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/:path*", headers: SECURITY_HEADERS },
+      // Public pages: the same headers, with Google's analytics domains allowed (production builds only).
+      ...(process.env.NODE_ENV === "production" ? [{ source: PUBLIC_PATHS_SOURCE, headers: [{ key: "Content-Security-Policy", value: PUBLIC_CONTENT_SECURITY_POLICY }] }] : []),
       // Uploaded blog images: listed last so this stricter policy replaces the page CSP for them.
       { source: "/media/blog/:id", headers: [{ key: "Content-Security-Policy", value: "default-src 'none'; img-src 'self'; sandbox" }] },
     ];

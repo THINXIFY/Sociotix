@@ -18,8 +18,9 @@ import { consumeToken, issueToken, peekToken } from "./tokens";
 import { matchTotp, newRecoveryCodes, newTotpSecret, normaliseRecoveryCode, totpQrDataUrl, totpUri } from "./totp";
 
 /**
- * Staff accounts: owner bootstrap, setup links, sign-in, mandatory TOTP MFA,
- * recovery codes, re-authentication and staff management.
+ * Staff accounts: owner bootstrap, setup links, sign-in, a mandatory second step
+ * (an authenticator app or a 5-digit PIN, the staff member's choice), recovery
+ * codes, re-authentication and staff management.
  *
  * A staff session is "operational" only after a second factor is verified in
  * that same session; until then it can reach the MFA screens and nothing else.
@@ -148,6 +149,59 @@ export async function loginStaff(db: Db, input: { email: string; password: strin
 /*  MFA                                                                       */
 /* -------------------------------------------------------------------------- */
 
+const PIN_RE = /^\d{5}$/;
+
+/** Why a PIN can't be used, or null. 5 digits; not one digit repeated or a simple run. */
+export function pinProblem(pin: string): string | null {
+  if (!PIN_RE.test(pin)) return "Your PIN must be exactly 5 digits.";
+  if (/^(\d)\1{4}$/.test(pin)) return "Choose a PIN that isn't one digit repeated.";
+  if ("01234567890".includes(pin) || "09876543210".includes(pin)) return "Choose a PIN that isn't a simple sequence.";
+  return null;
+}
+
+/** The staff member's confirmed second-step methods. */
+async function confirmedFactors(db: Db, userId: string) {
+  const rows = await db
+    .select()
+    .from(mfaFactors)
+    .where(and(eq(mfaFactors.userId, userId), isNotNull(mfaFactors.confirmedAt)));
+  return { totp: rows.find((r) => r.type === "totp") ?? null, pin: rows.find((r) => r.type === "pin") ?? null };
+}
+
+export async function secondStepMethods(db: Db, userId: string) {
+  const f = await confirmedFactors(db, userId);
+  return { authenticator: Boolean(f.totp), pin: Boolean(f.pin) };
+}
+
+/**
+ * Checks a second-step entry: a 5-digit PIN (when one is set; 5 wrong tries lock it for 15 minutes) or a 6-digit
+ * authenticator code (never reusable). Returns the method that matched, or null.
+ */
+async function checkSecondStep(db: Db, userId: string, raw: string): Promise<"pin" | "totp" | null> {
+  const code = raw.replace(/\s/g, "");
+  const f = await confirmedFactors(db, userId);
+  if (f.pin && PIN_RE.test(code)) {
+    await enforce(db, "pin-user", userId, LIMITS.pinUser, "Too many wrong PINs. Wait 15 minutes, then try again.");
+    if (!(await verifyPassword(decrypt(f.pin.secretCiphertext), code))) return null;
+    await clear(db, "pin-user", userId);
+    return "pin";
+  }
+  if (!f.totp) return null;
+  const step = matchTotp(decrypt(f.totp.secretCiphertext), code);
+  // Atomic replay guard: the step must be newer than any code accepted before.
+  const accepted =
+    step !== null &&
+    (
+      await db
+        .update(mfaFactors)
+        .set({ lastUsedStep: step })
+        .where(and(eq(mfaFactors.id, f.totp.id), or(isNull(mfaFactors.lastUsedStep), lt(mfaFactors.lastUsedStep, step))))
+        .returning({ id: mfaFactors.id })
+    ).length > 0;
+  return accepted ? "totp" : null;
+}
+
+/** The confirmed authenticator app (TOTP), if any. */
 async function confirmedFactor(db: Db, userId: string) {
   const [f] = await db
     .select()
@@ -157,7 +211,11 @@ async function confirmedFactor(db: Db, userId: string) {
   return f ?? null;
 }
 
-export const hasConfirmedFactor = async (db: Db, userId: string) => Boolean(await confirmedFactor(db, userId));
+/** Whether the staff member has any second step set up (authenticator or PIN). */
+export const hasConfirmedFactor = async (db: Db, userId: string) => {
+  const f = await confirmedFactors(db, userId);
+  return Boolean(f.totp || f.pin);
+};
 
 /**
  * Starts (or resumes) TOTP enrollment. The secret is generated and encrypted
@@ -213,12 +271,12 @@ export async function confirmMfaEnrollment(db: Db, session: ValidSession, code: 
   return { session: rotated, recoveryCodes: codes };
 }
 
-/** Second step of sign-in: a TOTP code (never reusable) or a single-use recovery code. */
+/** Second step of sign-in: a PIN or authenticator code, or a single-use recovery code. */
 export async function verifyMfa(db: Db, session: ValidSession, input: { code?: string; recoveryCode?: string }, client: ClientInfo = {}) {
   if (session.kind !== "staff") throw errors.forbidden();
   await mfaLimits(db, session);
-  const factor = await confirmedFactor(db, session.userId);
-  if (!factor) throw new AppError("MFA_REQUIRED", "Set up an authenticator first.");
+  const methods = await confirmedFactors(db, session.userId);
+  if (!methods.totp && !methods.pin) throw new AppError("MFA_REQUIRED", "Set up two-step verification first.");
 
   if (input.recoveryCode) {
     const [used] = await db
@@ -234,49 +292,75 @@ export async function verifyMfa(db: Db, session: ValidSession, input: { code?: s
     return { session: rotated, recoveryCodesLeft: left };
   }
 
-  const step = matchTotp(decrypt(factor.secretCiphertext), input.code ?? "");
-  // Atomic replay guard: the step must be newer than any code accepted before.
-  const accepted =
-    step !== null &&
-    (
-      await db
-        .update(mfaFactors)
-        .set({ lastUsedStep: step })
-        .where(and(eq(mfaFactors.id, factor.id), or(isNull(mfaFactors.lastUsedStep), lt(mfaFactors.lastUsedStep, step))))
-        .returning({ id: mfaFactors.id })
-    ).length > 0;
-  if (!accepted) {
+  const used = await checkSecondStep(db, session.userId, input.code ?? "");
+  if (!used) {
     await audit(db, { actorUserId: session.userId, actorType: "staff", action: "staff.mfa_failed", targetType: "user", targetId: session.userId, ip: client.ip, userAgent: client.userAgent });
-    throw fieldError("code", "That code didn't work. Wait for a new code and try again.");
+    throw fieldError("code", methods.pin && !methods.totp ? "That PIN is incorrect." : methods.pin ? "That PIN or code didn't work." : "That code didn't work. Wait for a new code and try again.");
   }
   await clear(db, "mfa-session", session.id);
-  await audit(db, { actorUserId: session.userId, actorType: "staff", action: "staff.mfa_verified", targetType: "session", targetId: session.id, ip: client.ip, userAgent: client.userAgent });
+  await audit(db, { actorUserId: session.userId, actorType: "staff", action: "staff.mfa_verified", targetType: "session", targetId: session.id, after: { method: used }, ip: client.ip, userAgent: client.userAgent });
   return { session: await rotateSession(db, session, { mfaVerified: true, reauthenticated: true }, client), recoveryCodesLeft: null };
 }
 
-/** Re-enter password (+ authenticator code for staff) before sensitive changes. */
+/** Re-enter password (+ PIN or authenticator code for staff) before sensitive changes. */
 export async function reauthenticate(db: Db, session: ValidSession, input: { password: string; code?: string }, client: ClientInfo = {}) {
   await enforce(db, "reauth-user", session.userId, LIMITS.reauthUser);
   const [u] = await db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, session.userId)).limit(1);
   if (!(await verifyPassword(u?.hash, input.password))) throw fieldError("password", "Your password is incorrect.");
-  if (session.kind === "staff") {
-    const factor = await confirmedFactor(db, session.userId);
-    const step = factor ? matchTotp(decrypt(factor.secretCiphertext), input.code ?? "") : null;
-    const accepted =
-      step !== null &&
-      (await db
-        .update(mfaFactors)
-        .set({ lastUsedStep: step })
-        .where(and(eq(mfaFactors.id, factor!.id), or(isNull(mfaFactors.lastUsedStep), lt(mfaFactors.lastUsedStep, step))))
-        .returning({ id: mfaFactors.id })).length > 0;
-    if (!accepted) throw fieldError("code", "That authenticator code didn't work.");
-  }
+  if (session.kind === "staff" && !(await checkSecondStep(db, session.userId, input.code ?? ""))) throw fieldError("code", "That PIN or authenticator code didn't work.");
   await markReauthenticated(db, session.id);
   await audit(db, { actorUserId: session.userId, actorType: session.kind === "staff" ? "staff" : "customer", action: "auth.reauthenticated", targetType: "session", targetId: session.id, ip: client.ip, userAgent: client.userAgent });
 }
 
 export function requireRecentReauth(session: ValidSession) {
-  if (!recentlyReauthenticated(session)) throw new AppError("REAUTH_REQUIRED", "Confirm your password and authenticator code to continue.");
+  if (!recentlyReauthenticated(session)) throw new AppError("REAUTH_REQUIRED", "Confirm your password and PIN or authenticator code to continue.");
+}
+
+/**
+ * Sets (or changes) the staff member's 5-digit PIN. As the first second step (enrollment) it activates the account,
+ * issues recovery codes and completes verification for this session, like an authenticator. Changing an existing
+ * setup needs a fresh re-authentication. The PIN is stored as an argon2id hash, encrypted at rest.
+ */
+export async function setStaffPin(db: Db, session: ValidSession, input: { pin: string; confirm: string }, client: ClientInfo = {}) {
+  if (session.kind !== "staff") throw errors.forbidden();
+  const pin = input.pin.replace(/\s/g, "");
+  const problem = pinProblem(pin);
+  if (problem) throw fieldError("pin", problem);
+  if (pin !== input.confirm.replace(/\s/g, "")) throw fieldError("confirm", "The PINs don't match.");
+  const before = await confirmedFactors(db, session.userId);
+  const enrolling = !before.totp && !before.pin;
+  if (!enrolling) requireRecentReauth(session);
+  const secretCiphertext = encrypt(await hashPassword(pin));
+  const codes = await db.transaction(async (tx) => {
+    await tx.delete(mfaFactors).where(and(eq(mfaFactors.userId, session.userId), eq(mfaFactors.type, "pin")));
+    await tx.insert(mfaFactors).values({ userId: session.userId, type: "pin", secretCiphertext, confirmedAt: new Date() });
+    let c: string[] | null = null;
+    if (enrolling) {
+      await tx.update(users).set({ mfaEnabled: true, updatedAt: new Date() }).where(eq(users.id, session.userId));
+      await tx.update(staffMembers).set({ status: "active", updatedAt: new Date() }).where(and(eq(staffMembers.userId, session.userId), eq(staffMembers.status, "invited")));
+      c = await storeRecoveryCodes(tx, session.userId);
+    }
+    await audit(tx, { actorUserId: session.userId, actorType: "staff", action: before.pin ? "staff.pin_changed" : "staff.pin_set", targetType: "user", targetId: session.userId, after: { enrolling }, ip: client.ip, userAgent: client.userAgent });
+    return c;
+  });
+  await clear(db, "pin-user", session.userId);
+  if (!enrolling) return { session: null, recoveryCodes: null };
+  return { session: await rotateSession(db, session, { mfaVerified: true, reauthenticated: true }, client), recoveryCodes: codes };
+}
+
+/** Removes the PIN or the authenticator app (fresh re-authentication; the other one must stay). */
+export async function removeSecondStep(db: Db, session: ValidSession, method: "pin" | "authenticator", client: ClientInfo = {}) {
+  if (session.kind !== "staff") throw errors.forbidden();
+  requireRecentReauth(session);
+  const f = await confirmedFactors(db, session.userId);
+  const target = method === "pin" ? f.pin : f.totp;
+  const other = method === "pin" ? f.totp : f.pin;
+  if (!target) throw errors.conflict(method === "pin" ? "You don't have a PIN set." : "You don't have an authenticator app set up.");
+  if (!other) throw errors.conflict("Two-step verification is required for staff. Set up the other method first, then remove this one.");
+  await db.transaction(async (tx) => {
+    await tx.delete(mfaFactors).where(eq(mfaFactors.id, target.id));
+    await audit(tx, { actorUserId: session.userId, actorType: "staff", action: method === "pin" ? "staff.pin_removed" : "staff.authenticator_removed", targetType: "user", targetId: session.userId, ip: client.ip, userAgent: client.userAgent });
+  });
 }
 
 export async function regenerateRecoveryCodes(db: Db, session: ValidSession, client: ClientInfo = {}) {

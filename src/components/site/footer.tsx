@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { ArrowRight, Share2, Sparkles } from "lucide-react";
+import { CookieSettingsButton } from "@/components/analytics/tag-manager";
 import { Logo } from "@/components/brand";
 import { ThemeToggle } from "@/components/site/header";
 import { PRIVACY_PATH, privacyPolicyPublished } from "@/lib/legal/privacy";
@@ -194,6 +195,7 @@ export function Footer({ page = "home" }: { page?: "home" | "ai" | "other" }) {
                     </span>
                   ),
                 )}
+                <CookieSettingsButton className="rounded-sm text-[0.8rem] text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:outline-none" />
               </nav>
               <span className="hidden h-4 w-px bg-border sm:block" aria-hidden />
               <span className="-ms-1.5 flex items-center gap-0.5 text-[0.8rem] text-muted-foreground sm:ms-0">

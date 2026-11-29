@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { SectionGate } from "@/components/admin/section-gate";
 import { CryptoPayments } from "@/components/admin/crypto-payments";
 
@@ -16,7 +17,12 @@ function DemoNotice() {
 
 export default function Page() {
   return (
-    <SectionGate section="payments" live={<CryptoPayments />}>
+    <SectionGate section="payments" live={
+        // The tab can come from the URL (?tab=wallets), which needs a Suspense boundary.
+        <Suspense fallback={<div className="mx-auto h-96 max-w-[96rem] px-4 py-8" aria-busy="true" />}>
+          <CryptoPayments />
+        </Suspense>
+      }>
       <DemoNotice />
     </SectionGate>
   );

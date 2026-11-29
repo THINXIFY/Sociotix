@@ -12,7 +12,7 @@ import { TextInput } from "./form";
 
 /**
  * Runs a sensitive action. If the server asks for re-authentication, asks for
- * password + authenticator code, then retries. The returned promise settles
+ * password + PIN or authenticator code, then retries. The returned promise settles
  * with the action's final outcome, so its errors reach the caller's UI.
  */
 export function useReauth() {
@@ -75,15 +75,15 @@ function ReauthDialog({ open, onClose, onConfirmed }: { open: boolean; onClose: 
             <DialogTitle className="flex items-center gap-2 font-heading text-lg font-bold">
               <KeyRound className="size-5 text-primary" aria-hidden /> Confirm it&apos;s you
             </DialogTitle>
-            <DialogDescription className="mt-1 text-sm text-muted-foreground">Financial actions need your password and authenticator code. This unlocks them for 10 minutes.</DialogDescription>
+            <DialogDescription className="mt-1 text-sm text-muted-foreground">Financial actions need your password and your PIN or authenticator code. This unlocks them for 10 minutes.</DialogDescription>
           </div>
           <label className="block text-sm font-semibold">
             Password
             <TextInput type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1.5" />
           </label>
           <label className="block text-sm font-semibold">
-            Authenticator code
-            <TextInput inputMode="numeric" autoComplete="one-time-code" required minLength={6} maxLength={12} value={code} onChange={(e) => setCode(e.target.value)} className="mt-1.5 font-mono tracking-widest" />
+            PIN or authenticator code
+            <TextInput type="password" inputMode="numeric" autoComplete="off" required minLength={5} maxLength={12} value={code} onChange={(e) => setCode(e.target.value)} className="mt-1.5 font-mono tracking-widest" />
           </label>
           {error ? <p role="alert" className="text-sm font-medium text-destructive">{error}</p> : null}
           <div className="flex justify-end gap-2">

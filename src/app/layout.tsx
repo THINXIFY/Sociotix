@@ -1,6 +1,9 @@
 import type { Metadata, Viewport } from "next";
+import { Suspense } from "react";
 import { Inter, Manrope, Noto_Sans_Arabic } from "next/font/google";
+import { TagManager } from "@/components/analytics/tag-manager";
 import { Providers } from "@/components/providers";
+import { GTM_CONTAINER_ID } from "@/lib/analytics";
 import { SITE, siteOrigin, siteVerification } from "@/lib/seo/site";
 import "./globals.css";
 
@@ -64,6 +67,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       {/* Browser extensions (e.g. ColorZilla's cz-shortcut-listen) inject attributes on <body> before hydration. */}
       <body className="min-h-full" suppressHydrationWarning>
         <Providers>{children}</Providers>
+        {/* ANALYTICS-01: Google Tag Manager, production host + consent + public pages only (src/lib/analytics.ts). */}
+        {/* It reads the current path, so it needs its own Suspense boundary (renders nothing on the server). */}
+        <Suspense fallback={null}>
+          <TagManager containerId={GTM_CONTAINER_ID} />
+        </Suspense>
       </body>
     </html>
   );

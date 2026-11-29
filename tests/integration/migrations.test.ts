@@ -54,7 +54,7 @@ describe("migrations", () => {
     expect(first.tables).toBe(95);
     expect(first.triggers).toBeGreaterThanOrEqual(25);
     expect(first.views).toBe(1);
-    expect(first.applied).toBe(31);
+    expect(first.applied).toBe(32);
     await runMigrations(url);
     expect(await inspect()).toEqual(first);
   });
@@ -62,6 +62,8 @@ describe("migrations", () => {
   it("rolls back in reverse order and re-applies", async () => {
     const full = await inspect();
     let latest = full;
+    await runFile("drizzle/rollback/0031_staff_pin.down.sql");
+    expect(await inspect()).toEqual({ ...latest, applied: 31 }); // a constraint and an index only
     await runFile("drizzle/rollback/0030_digital_purchases.down.sql");
     expect(await inspect()).toEqual({ ...latest, tables: 94, triggers: latest.triggers - 1, applied: 30 }); // digital_product_purchases and its append-only trigger
     latest = { ...latest, triggers: latest.triggers - 1 };

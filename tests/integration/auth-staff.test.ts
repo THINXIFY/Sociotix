@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { getStaffSession, requireStaffSession } from "@/server/auth";
 import { hashPassword } from "@/server/auth/password";
@@ -10,13 +10,17 @@ import {
   completeStaffSetup,
   confirmMfaEnrollment,
   loginStaff,
+  pinProblem,
   reauthenticate,
+  removeSecondStep,
   resetStaffMfa,
+  secondStepMethods,
+  setStaffPin,
   verifyMfa,
 } from "@/server/auth/staff";
 import { currentTotp, TOTP_PERIOD } from "@/server/auth/totp";
 import type { Db } from "@/server/db/client";
-import { mfaFactors, mfaRecoveryCodes, platformSettings, roles, staffMembers, users } from "@/server/db/schema";
+import { auditLog, mfaFactors, mfaRecoveryCodes, platformSettings, roles, staffMembers, users } from "@/server/db/schema";
 import { AppError } from "@/server/errors";
 import { bindRequestDb, jarMock, lastEmailTo, makeStaff, PASSWORD, signInAs, tokenFrom, uniqueEmail, userByEmail } from "./auth-helpers";
 import { ensureReferenceData, testDb } from "./helpers";
@@ -221,5 +225,72 @@ describe("MFA enrollment requested twice at once (DEP-02 production incident)", 
     const factors = await db.select().from(mfaFactors).where(eq(mfaFactors.userId, s.user.id));
     expect(factors).toHaveLength(1);
     expect(factors[0].confirmedAt).toBeNull();
+  });
+});
+
+describe("a 5-digit PIN as the second step (the staff member's choice)", () => {
+  it("rejects weak or malformed PINs", () => {
+    for (const bad of ["1234", "123456", "abcde", "11111", "12345", "54321", "67890"]) expect(pinProblem(bad)).not.toBeNull();
+    expect(pinProblem("40719")).toBeNull();
+  });
+
+  it("first-time setup with a PIN activates the account, issues recovery codes and completes this session", async () => {
+    const s = await makeStaff(db, "support", { mfa: false, status: "invited" });
+    const session = (await validateSession(db, s.token, "staff"))!;
+    expect(await code(setStaffPin(db, session, { pin: "40719", confirm: "40718" }))).toBe("VALIDATION_FAILED:confirm");
+    expect(await code(setStaffPin(db, session, { pin: "22222", confirm: "22222" }))).toBe("VALIDATION_FAILED:pin");
+    const r = await setStaffPin(db, session, { pin: "40719", confirm: "40719" });
+    expect(r.recoveryCodes).toHaveLength(10);
+    expect((await validateSession(db, r.session!.token, "staff"))!.mfaVerifiedAt).toBeTruthy();
+    const [f] = await db.select().from(mfaFactors).where(eq(mfaFactors.userId, s.user.id));
+    // Stored as an encrypted argon2id hash: never the PIN itself.
+    expect(f).toMatchObject({ type: "pin", confirmedAt: expect.any(Date) });
+    expect(f.secretCiphertext).not.toContain("40719");
+    const [staff] = await db.select().from(staffMembers).where(eq(staffMembers.id, s.staffId));
+    expect(staff.status).toBe("active");
+    signInAs("staff", r.session!.token);
+    expect((await getStaffSession())!.mfaComplete).toBe(true);
+    expect(await secondStepMethods(db, s.user.id)).toEqual({ authenticator: false, pin: true });
+  });
+
+  it("sign-in: password, then the PIN; wrong PINs lock it for 15 minutes after 5 tries", async () => {
+    const s = await makeStaff(db, "support", { mfa: false, status: "invited" });
+    await setStaffPin(db, (await validateSession(db, s.token, "staff"))!, { pin: "40719", confirm: "40719" });
+    const login = await loginStaff(db, { email: s.email, password: PASSWORD });
+    expect(login.hasAuthenticator).toBe(true); // any second step counts
+    const pending = (await validateSession(db, login.token, "staff"))!;
+    expect(await code(verifyMfa(db, pending, { code: "40718" }))).toBe("VALIDATION_FAILED:code");
+    const ok = await verifyMfa(db, pending, { code: "40719" });
+    expect((await validateSession(db, ok.session.token, "staff"))!.mfaVerifiedAt).toBeTruthy();
+    const [audit] = await db.select().from(auditLog).where(and(eq(auditLog.targetId, pending.id), eq(auditLog.action, "staff.mfa_verified")));
+    expect(audit?.after).toMatchObject({ method: "pin" });
+
+    // Brute force: 5 wrong PINs (across sessions) and even the right one is refused for a while.
+    const results = [];
+    for (let i = 0; i < 5; i++) {
+      const l = await loginStaff(db, { email: s.email, password: PASSWORD });
+      results.push(await code(verifyMfa(db, (await validateSession(db, l.token, "staff"))!, { code: String(50000 + i) })));
+    }
+    expect(results.every((r) => r === "VALIDATION_FAILED:code")).toBe(true);
+    const l = await loginStaff(db, { email: s.email, password: PASSWORD }).catch(() => null);
+    if (l) expect(await code(verifyMfa(db, (await validateSession(db, l.token, "staff"))!, { code: "40719" }))).toBe("RATE_LIMITED");
+  });
+
+  it("re-authentication accepts the PIN; changing it or switching methods needs a fresh confirmation", async () => {
+    const s = await makeStaff(db, "finance"); // authenticator app
+    let session = (await validateSession(db, s.token, "staff"))!;
+    expect(await code(setStaffPin(db, session, { pin: "40719", confirm: "40719" }))).toBe("REAUTH_REQUIRED");
+    await reauthenticate(db, session, { password: PASSWORD, code: currentTotp(s.secret) });
+    session = (await validateSession(db, s.token, "staff"))!;
+    expect(await setStaffPin(db, session, { pin: "40719", confirm: "40719" })).toEqual({ session: null, recoveryCodes: null });
+    expect(await secondStepMethods(db, s.user.id)).toEqual({ authenticator: true, pin: true });
+    // Either works now; the authenticator can be removed, and then the PIN can't (one must stay).
+    await removeSecondStep(db, session, "authenticator");
+    expect(await secondStepMethods(db, s.user.id)).toEqual({ authenticator: false, pin: true });
+    expect(await code(removeSecondStep(db, session, "pin"))).toBe("CONFLICT");
+    expect(await code(reauthenticate(db, session, { password: PASSWORD, code: currentTotp(s.secret) }))).toBe("VALIDATION_FAILED:code");
+    await reauthenticate(db, session, { password: PASSWORD, code: "40719" });
+    // Still exactly one PIN per person (database).
+    expect(await code(db.insert(mfaFactors).values({ userId: s.user.id, type: "pin", secretCiphertext: "x", confirmedAt: new Date() }))).toMatch(/other:/);
   });
 });

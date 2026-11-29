@@ -46,7 +46,10 @@ describe("server-only module boundaries", () => {
     for (const f of clientFiles) {
       const src = readFileSync(f, "utf8");
       expect(src, rel(f)).not.toMatch(/(localStorage|sessionStorage)\.setItem\([^)]*(session|token|secret|recovery|mfa|password)/i);
-      expect(src, rel(f)).not.toMatch(/document\.cookie\s*=/);
+      // One narrow exception: the analytics consent code may only EXPIRE Google Analytics cookies (Max-Age=0).
+      if (rel(f) === "src/components/analytics/tag-manager.tsx") {
+        for (const line of src.split("\n").filter((l) => /document\.cookie\s*=/.test(l))) expect(line, rel(f)).toMatch(/Max-Age=0/);
+      } else expect(src, rel(f)).not.toMatch(/document\.cookie\s*=/);
     }
   });
 

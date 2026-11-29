@@ -77,6 +77,7 @@ const LABELS: Record<string, string> = {
   "referral.marked_review": "Referral marked for review",
   "settings.reporting_saved": "Reporting preferences changed",
   "report.exported": "Report exported (CSV)",
+  "customers.exported": "Customer list exported",
 };
 export const activityLabel = (action: string) => LABELS[action] ?? (action.charAt(0).toUpperCase() + action.slice(1)).replace(/[._]/g, " ").replace(/\s+/g, " ");
 

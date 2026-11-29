@@ -229,7 +229,8 @@ describe("privacy policy (revised text published, effective 2026-11-01)", () => 
 
   it("uses the owner-approved details and is indexable and in the sitemap", async () => {
     process.env.APP_URL = "https://www.example.com";
-    expect(PRIVACY_POLICY).toMatchObject({ status: "published", lastUpdated: "2026-11-01", controllerName: "Sociotix", controllerAddress: null, privacyEmail: "hello@sociotix.com", contactVerified: true, minimumAge: "none" });
+    // Revised 2026-11-30 (ANALYTICS-01: optional, consent-based Google Analytics on public pages).
+    expect(PRIVACY_POLICY).toMatchObject({ status: "published", lastUpdated: "2026-11-30", controllerName: "Sociotix", controllerAddress: null, privacyEmail: "hello@sociotix.com", contactVerified: true, minimumAge: "none" });
     expect(privacyPolicyPublished()).toBe(true);
     expect(privacyMetadata.robots).toBeUndefined();
     expect((await sitemap()).map((e) => e.url)).toContain("https://www.example.com/privacy");

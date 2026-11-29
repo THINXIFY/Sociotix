@@ -56,7 +56,7 @@ function sections(): LegalSection[] {
     {
       id: "information-we-collect",
       title: "What we collect",
-      short: "What you give us when you use Sociotix, a little technical information to keep accounts secure, and essential cookies. No advertising or analytics tracking.",
+      short: "What you give us when you use Sociotix, a little technical information to keep accounts secure, essential cookies, and analytics cookies on our public pages only if you accept them. No advertising tracking.",
       body: (
         <>
           <H3>Information you give us</H3>
@@ -90,15 +90,18 @@ function sections(): LegalSection[] {
             </li>
           </UL>
           <H3 id="cookies">Cookies and browser storage</H3>
-          <P>We only use what&apos;s needed to keep you signed in and remember your settings.</P>
+          <P>We use what&apos;s needed to keep you signed in and remember your settings. Analytics cookies are optional and only set if you accept them.</P>
           <dl className="mt-3">
             <StorageItem name={<code className="text-[0.9em]">sv_session</code>} purpose="Keeps you signed in. Page scripts can't read it." duration="Ends after 7 days of inactivity, or 30 days at most." />
             <StorageItem name={<code className="text-[0.9em]">sv_staff</code>} purpose="Keeps Sociotix staff signed in to the admin area." duration="Ends after 30 minutes of inactivity, or 12 hours at most." />
             <StorageItem name="Your preferences" purpose="Remembers choices like light or dark mode, saved in your own browser." duration="Until you clear it." />
             <StorageItem name="Unfinished forms" purpose="Keeps what you've typed in some forms while you move between steps." duration="Until you close the tab." />
+            <StorageItem name="Your analytics choice" purpose="Remembers whether you accepted or rejected analytics cookies, saved in your own browser." duration="Until you clear it or change it." />
+            <StorageItem name={<code className="text-[0.9em]">_ga, _ga_*</code>} purpose="Optional, only if you accept: Google Analytics, through Google Tag Manager, counts visits to our public pages." duration="Up to 2 years, or until you reject analytics." />
           </dl>
           <P>
-            We don&apos;t use analytics, advertising, remarketing or third-party cookies, so there&apos;s no cookie banner. If we ever wanted to add them, we&apos;d ask for your consent first where the law requires it, and update this policy.
+            <B>Analytics:</B> on our public pages (not your dashboard, the admin area, or sign-in and password pages), we ask before using Google Analytics. If you accept, Google receives the page address without any query string, the page title, and technical details such as your browser and approximate location. We never send your name, email, password or payment details, and we don&apos;t use it for advertising or remarketing. Rejecting changes nothing else on the site, and a browser &ldquo;Global Privacy Control&rdquo; signal counts as a rejection. You can change your choice any time with &ldquo;Cookie settings&rdquo; at the bottom of every public page. Google&apos;s use is covered by the{" "}
+            <External href="https://policies.google.com/privacy">Google Privacy Policy</External>.
           </P>
         </>
       ),
@@ -375,8 +378,8 @@ function sections(): LegalSection[] {
 
 /** The top-of-page summary: the essentials in one glance, each linking to the full detail. */
 const GLANCE: GlanceItem[] = [
-  { icon: Ban, text: "No advertising, no tracking, and we never sell your information.", href: "#how-we-use-information" },
-  { icon: Cookie, text: "Only essential cookies, to keep you signed in.", href: "#cookies" },
+  { icon: Ban, text: "No advertising tracking, and we never sell your information.", href: "#how-we-use-information" },
+  { icon: Cookie, text: "Essential cookies keep you signed in. Analytics cookies only if you accept them.", href: "#cookies" },
   { icon: Sparkles, text: "AI tools won't store what you type, and personal details are removed first.", href: "#ai-tools" },
   { icon: Link2, text: "Social connections are read-only, and you can disconnect any time.", href: "#social-connections" },
   { icon: CreditCard, text: "Payments aren't active yet, and we'll never store your card details.", href: "#orders-and-payments" },

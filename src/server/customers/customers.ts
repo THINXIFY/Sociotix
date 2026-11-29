@@ -9,6 +9,7 @@ import { accountBalances, customerFlags, customerPreferences, customers, ledgerA
 import { DATE_FORMAT, DISPLAY_CURRENCY } from "../db/schema/enums";
 import { AppError, errors } from "../errors";
 
+import { loadReporting } from "../settings/reporting";
 import { walletSummary } from "../wallet/wallet";
 
 /**
@@ -190,28 +191,77 @@ export async function saveOnboarding(db: Db, customerId: string, raw: unknown) {
 
 /* Staff directory ----------------------------------------------------------- */
 
-export const directoryQuerySchema = z.object({
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const day = z
+  .string()
+  .regex(DAY, "Use a YYYY-MM-DD date.")
+  // Round-trip, because JavaScript quietly turns Feb 31 into Mar 3.
+  .refine((s) => {
+    const d = new Date(`${s}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+  }, "That date doesn't exist.");
+
+const filterShape = {
   q: z.string().trim().max(80).optional().default(""),
   verified: z.enum(["yes", "no"]).optional(),
   status: z.enum(["active", "locked", "disabled"]).optional(),
-  sort: z.enum(["newest", "oldest", "name"]).optional().default("newest"),
-  page: z.coerce.number().int().min(1).max(1000).optional().default(1),
-  pageSize: z.coerce.number().int().min(1).max(50).optional().default(20),
-});
+  /** Joined on or after this day (in the reporting timezone). */
+  from: day.optional(),
+  /** Joined on or before this day (in the reporting timezone). */
+  to: day.optional(),
+  sort: z.enum(["newest", "oldest", "name", "balance", "orders"]).optional().default("newest"),
+};
+const datesInOrder = (v: { from?: string; to?: string }) => !v.from || !v.to || v.from <= v.to;
+
+export const directoryQuerySchema = z
+  .object({
+    ...filterShape,
+    page: z.coerce.number().int().min(1).max(1000).optional().default(1),
+    pageSize: z.coerce.number().int().min(1).max(100).optional().default(20),
+  })
+  .refine(datesInOrder, { message: "The start date is after the end date.", path: ["from"] });
 
 const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
-export async function listCustomers(db: Db, raw: z.input<typeof directoryQuerySchema>) {
-  const q = directoryQuerySchema.parse(raw);
+const balanceSql = sql<number>`coalesce((select b.balance_cents from ${accountBalances} b join ${ledgerAccounts} a on a.id = b.account_id where a.code = 'wallet:' || lower(${customers.id}::text)), 0)::bigint`.mapWith(Number);
+const orderCountSql = sql<number>`(select count(*) from ${orders} o where o.customer_id = ${customers.id})::int`.mapWith(Number);
+const lastSignInSql = sql<string | null>`(select max(l.at) from audit_log l where l.actor_user_id = ${users.id} and l.action = 'auth.login')`;
+
+type Filters = { q: string; verified?: "yes" | "no"; status?: "active" | "locked" | "disabled"; from?: string; to?: string };
+
+/** The WHERE clause shared by the directory and the export, so a download always matches what's on screen. */
+async function directoryWhere(db: Executor, q: Filters) {
   const conds: SQL[] = [];
   for (const term of q.q.split(/\s+/).filter(Boolean).slice(0, 5)) {
     const p = `%${likeEscape(term)}%`;
-    conds.push(or(ilike(customers.firstName, p), ilike(customers.lastName, p), ilike(customers.displayName, p), ilike(users.email, p), ilike(customers.publicRef, p), ilike(customers.accountRef, p))!);
+    conds.push(or(ilike(customers.firstName, p), ilike(customers.lastName, p), ilike(customers.displayName, p), ilike(users.email, p), ilike(customers.publicRef, p), ilike(customers.accountRef, p), ilike(customers.businessName, p), ilike(customers.phone, p))!);
   }
   if (q.verified === "yes") conds.push(isNotNull(users.emailVerifiedAt));
   if (q.verified === "no") conds.push(isNull(users.emailVerifiedAt));
   if (q.status) conds.push(eq(users.status, q.status));
-  const where = conds.length ? and(...conds) : undefined;
+  if (q.from || q.to) {
+    // Days are whole days in the reporting timezone (the same days Overview and Reports use).
+    const { timezone } = await loadReporting(db);
+    if (q.from) conds.push(sql`${customers.createdAt} >= ((${q.from}::date)::timestamp at time zone ${timezone})`);
+    if (q.to) conds.push(sql`${customers.createdAt} < ((${q.to}::date + 1)::timestamp at time zone ${timezone})`);
+  }
+  return conds.length ? and(...conds) : undefined;
+}
+
+const orderBy = (sort: z.infer<typeof directoryQuerySchema>["sort"]) =>
+  sort === "name"
+    ? [asc(customers.firstName), asc(customers.lastName), asc(customers.id)]
+    : sort === "oldest"
+      ? [asc(customers.createdAt), asc(customers.id)]
+      : sort === "balance"
+        ? [desc(balanceSql), desc(customers.createdAt)]
+        : sort === "orders"
+          ? [desc(orderCountSql), desc(customers.createdAt)]
+          : [desc(customers.createdAt), desc(customers.id)];
+
+export async function listCustomers(db: Db, raw: z.input<typeof directoryQuerySchema>) {
+  const q = directoryQuerySchema.parse(raw);
+  const where = await directoryWhere(db, q);
   const [{ total }] = await db.select({ total: count() }).from(customers).innerJoin(users, eq(users.id, customers.userId)).where(where);
   const rows = await db
     .select({
@@ -222,18 +272,19 @@ export async function listCustomers(db: Db, raw: z.input<typeof directoryQuerySc
       lastName: customers.lastName,
       displayName: customers.displayName,
       country: customers.country,
+      accountType: customers.accountType,
       createdAt: customers.createdAt,
       email: users.email,
       verified: users.emailVerifiedAt,
       status: users.status,
-      balanceCents: sql<number>`coalesce((select b.balance_cents from ${accountBalances} b join ${ledgerAccounts} a on a.id = b.account_id where a.code = 'wallet:' || lower(${customers.id}::text)), 0)::bigint`.mapWith(Number),
-      orderCount: sql<number>`(select count(*) from ${orders} o where o.customer_id = ${customers.id})::int`.mapWith(Number),
-      lastSignInAt: sql<string | null>`(select max(l.at) from audit_log l where l.actor_user_id = ${users.id} and l.action = 'auth.login')`,
+      balanceCents: balanceSql,
+      orderCount: orderCountSql,
+      lastSignInAt: lastSignInSql,
     })
     .from(customers)
     .innerJoin(users, eq(users.id, customers.userId))
     .where(where)
-    .orderBy(...(q.sort === "name" ? [asc(customers.firstName), asc(customers.lastName)] : q.sort === "oldest" ? [asc(customers.createdAt)] : [desc(customers.createdAt)]))
+    .orderBy(...orderBy(q.sort))
     .limit(q.pageSize)
     .offset((q.page - 1) * q.pageSize);
   return {
@@ -243,6 +294,7 @@ export async function listCustomers(db: Db, raw: z.input<typeof directoryQuerySc
       name: r.displayName || `${r.firstName} ${r.lastName}`.trim(),
       email: r.email,
       country: r.country,
+      accountType: r.accountType,
       createdAt: r.createdAt.toISOString(),
       emailVerified: Boolean(r.verified),
       status: r.status,
@@ -255,6 +307,117 @@ export async function listCustomers(db: Db, raw: z.input<typeof directoryQuerySc
     pageSize: q.pageSize,
     pages: Math.max(1, Math.ceil(total / q.pageSize)),
   };
+}
+
+/** Headline figures for the directory: all customers, regardless of filters. */
+export async function customerStats(db: Db) {
+  const [r] = await db
+    .execute<{ total: string; verified: string; new30: string; new7: string; with_orders: string; restricted: string; balances: string | null }>(
+      sql`select count(*)::text as total,
+                 count(*) filter (where u.email_verified_at is not null)::text as verified,
+                 count(*) filter (where c.created_at >= now() - interval '30 days')::text as new30,
+                 count(*) filter (where c.created_at >= now() - interval '7 days')::text as new7,
+                 count(*) filter (where exists (select 1 from orders o where o.customer_id = c.id))::text as with_orders,
+                 count(*) filter (where u.status <> 'active')::text as restricted,
+                 (select coalesce(sum(b.balance_cents), 0) from account_balances b join ledger_accounts a on a.id = b.account_id where a.code like 'wallet:%')::text as balances
+            from customers c join users u on u.id = c.user_id`,
+    )
+    .then((x) => x.rows);
+  return {
+    total: Number(r?.total ?? 0),
+    verified: Number(r?.verified ?? 0),
+    new30: Number(r?.new30 ?? 0),
+    new7: Number(r?.new7 ?? 0),
+    withOrders: Number(r?.with_orders ?? 0),
+    restricted: Number(r?.restricted ?? 0),
+    balancesCents: Number(r?.balances ?? 0),
+  };
+}
+
+/* Export -------------------------------------------------------------------- */
+
+export const EXPORT_MAX_CUSTOMERS = 50_000;
+export const exportQuerySchema = z
+  .object({ ...filterShape, format: z.enum(["csv", "xlsx", "json"]).default("csv") })
+  .refine(datesInOrder, { message: "The start date is after the end date.", path: ["from"] });
+
+export type ExportColumn = { key: string; label: string; kind: "text" | "number" | "money" | "date" | "bool" };
+/** Every column in a customer export. Nothing secret (no password hashes, tokens or second-step data). */
+export const EXPORT_COLUMNS: ExportColumn[] = [
+  { key: "customerId", label: "Customer ID", kind: "text" },
+  { key: "accountId", label: "Account ID", kind: "text" },
+  { key: "firstName", label: "First name", kind: "text" },
+  { key: "lastName", label: "Last name", kind: "text" },
+  { key: "displayName", label: "Display name", kind: "text" },
+  { key: "email", label: "Email", kind: "text" },
+  { key: "emailVerified", label: "Email verified", kind: "bool" },
+  { key: "status", label: "Status", kind: "text" },
+  { key: "phone", label: "Phone", kind: "text" },
+  { key: "country", label: "Country", kind: "text" },
+  { key: "accountType", label: "Account type", kind: "text" },
+  { key: "businessName", label: "Business name", kind: "text" },
+  { key: "website", label: "Website", kind: "text" },
+  { key: "walletBalance", label: "Wallet balance (USD)", kind: "money" },
+  { key: "orders", label: "Orders", kind: "number" },
+  { key: "joinedAt", label: "Joined (UTC)", kind: "date" },
+  { key: "emailVerifiedAt", label: "Email verified at (UTC)", kind: "date" },
+  { key: "lastSignInAt", label: "Last sign-in (UTC)", kind: "date" },
+];
+export type ExportRow = Record<string, string | number | boolean | null>;
+
+/** All customers matching the filters, in directory order, for a download. Refuses more than EXPORT_MAX_CUSTOMERS. */
+export async function exportCustomers(db: Db, raw: z.input<typeof exportQuerySchema>) {
+  const q = exportQuerySchema.parse(raw);
+  const where = await directoryWhere(db, q);
+  const rows = await db
+    .select({
+      publicRef: customers.publicRef,
+      accountRef: customers.accountRef,
+      firstName: customers.firstName,
+      lastName: customers.lastName,
+      displayName: customers.displayName,
+      email: users.email,
+      verifiedAt: users.emailVerifiedAt,
+      status: users.status,
+      phone: customers.phone,
+      country: customers.country,
+      accountType: customers.accountType,
+      businessName: customers.businessName,
+      website: customers.website,
+      balanceCents: balanceSql,
+      orderCount: orderCountSql,
+      createdAt: customers.createdAt,
+      lastSignInAt: lastSignInSql,
+    })
+    .from(customers)
+    .innerJoin(users, eq(users.id, customers.userId))
+    .where(where)
+    .orderBy(...orderBy(q.sort))
+    .limit(EXPORT_MAX_CUSTOMERS + 1);
+  if (rows.length > EXPORT_MAX_CUSTOMERS) throw new AppError("VALIDATION_FAILED", `That's more than ${EXPORT_MAX_CUSTOMERS.toLocaleString("en-US")} customers. Narrow the dates or filters and export in parts.`);
+  const iso = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
+  const items: ExportRow[] = rows.map((r) => ({
+    customerId: r.publicRef,
+    accountId: r.accountRef,
+    firstName: r.firstName,
+    lastName: r.lastName,
+    displayName: r.displayName || `${r.firstName} ${r.lastName}`.trim(),
+    email: r.email,
+    emailVerified: Boolean(r.verifiedAt),
+    status: r.status,
+    phone: r.phone,
+    country: r.country,
+    accountType: r.accountType,
+    businessName: r.businessName,
+    website: r.website,
+    walletBalance: r.balanceCents / 100,
+    orders: r.orderCount,
+    joinedAt: iso(r.createdAt),
+    emailVerifiedAt: iso(r.verifiedAt),
+    lastSignInAt: iso(r.lastSignInAt),
+  }));
+  const { q: search, verified, status, from, to, sort, format } = q;
+  return { rows: items, format, filters: { q: search || undefined, verified, status, from, to, sort } };
 }
 
 export async function getCustomerForStaff(db: Db, publicRef: string) {

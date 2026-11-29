@@ -1,11 +1,12 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { clientInfo, getCustomerSession, getStaffSession, requireStaffSession } from "@/server/auth";
 import { changePassword } from "@/server/auth/accounts";
 import { type ActionState, clearSessionCookie, formString, setSessionCookie, toActionState } from "@/server/auth/cookies";
 import { revokeAllSessions, revokeSession, type SessionKind } from "@/server/auth/sessions";
-import { reauthenticate, regenerateRecoveryCodes } from "@/server/auth/staff";
+import { reauthenticate, regenerateRecoveryCodes, removeSecondStep, setStaffPin } from "@/server/auth/staff";
 import { getDb } from "@/server/db/client";
 
 /**
@@ -74,6 +75,35 @@ export async function signOutEverywhereAction(fd: FormData): Promise<void> {
   await clearSessionCookie("customer");
   await clearSessionCookie("staff");
   redirect(kind === "staff" ? "/admin/login?signedOut=1" : "/login?signedOut=1");
+}
+
+/** Set or change the staff member's PIN: confirms password + current PIN or code first. */
+export async function staffPinAction(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  try {
+    const ctx = await requireStaffSession();
+    await reauthenticate(getDb(), ctx.session, { password: formString(fd, "password", 200), code: formString(fd, "code", 20) }, await clientInfo());
+    const fresh = await requireStaffSession();
+    await setStaffPin(getDb(), fresh.session, { pin: formString(fd, "pin", 10), confirm: formString(fd, "confirm", 10) }, await clientInfo());
+    revalidatePath("/admin/account");
+    return { done: true, message: "Your PIN is saved. You can use it to sign in and to confirm sensitive actions." };
+  } catch (e) {
+    return toActionState(e);
+  }
+}
+
+/** Remove the PIN or the authenticator app (the other must stay): confirms password + current PIN or code first. */
+export async function staffRemoveMethodAction(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  try {
+    const method = fd.get("method") === "pin" ? "pin" : "authenticator";
+    const ctx = await requireStaffSession();
+    await reauthenticate(getDb(), ctx.session, { password: formString(fd, "password", 200), code: formString(fd, "code", 20) }, await clientInfo());
+    const fresh = await requireStaffSession();
+    await removeSecondStep(getDb(), fresh.session, method, await clientInfo());
+    revalidatePath("/admin/account");
+    return { done: true, message: method === "pin" ? "Your PIN was removed." : "Your authenticator app was removed." };
+  } catch (e) {
+    return toActionState(e);
+  }
 }
 
 export async function staffReauthAction(_prev: ActionState, fd: FormData): Promise<ActionState> {

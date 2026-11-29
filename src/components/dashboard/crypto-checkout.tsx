@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { ArrowRight, Check, CircleAlert, CircleCheck, Clock3, Copy, ExternalLink, ImagePlus, LoaderCircle, Lock, ShieldAlert, ShieldCheck, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CircleAlert, ClipboardPaste, Clock3, Copy, ExternalLink, ImagePlus, LoaderCircle, Lock, QrCode, ShieldAlert, ShieldCheck, TriangleAlert, X } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { CRYPTO_STAGE_META, type CryptoAvailability, type CryptoOptionId, type CryptoOptionPublic, type CryptoPaymentStage, type CryptoPaymentView } from "@/lib/crypto-payments";
 import { usd } from "@/lib/demo-account";
@@ -126,24 +126,6 @@ function useCopy() {
   return { copied, copy };
 }
 
-function CopyButton({ label, value, id, state }: { label: string; value: string; id: string; state: ReturnType<typeof useCopy> }) {
-  const done = state.copied === id;
-  return (
-    <button
-      type="button"
-      onClick={() => state.copy(id, value)}
-      className={cn(
-        "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none",
-        done && "border-primary/40 text-primary",
-      )}
-      aria-label={`Copy ${label}`}
-    >
-      {done ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-      {done ? "Copied" : "Copy"}
-    </button>
-  );
-}
-
 function useCountdown(until: string | null) {
   const [now, setNow] = React.useState(() => Date.now());
   React.useEffect(() => {
@@ -156,225 +138,455 @@ function useCountdown(until: string | null) {
   return { ms, label: `${Math.floor(ms / 60_000)}:${String(Math.floor((ms % 60_000) / 1000)).padStart(2, "0")}` };
 }
 
-/** Address in readable groups of four, so customers can compare it with what their wallet shows. */
-const grouped = (a: string) => a.replace(/(.{4})/g, "$1 ").trim();
-
-function PayPanel({ p }: { p: CryptoPaymentView }) {
-  const copy = useCopy();
-  const left = useCountdown(p.stage === "awaiting_payment" ? p.quoteExpiresAt : null);
-  const expired = p.quoteExpired || (left !== null && left.ms === 0);
+/** Address in groups of four; first and last groups highlighted so it's easy to compare with a wallet app. */
+function AddressGroups({ address }: { address: string }) {
+  const groups = address.match(/.{1,4}/g) ?? [address];
   return (
-    <div className="space-y-4">
-      <div role="alert" className="flex gap-3 rounded-2xl border-2 border-soon/50 bg-soon-soft/60 p-3.5 text-sm">
-        <TriangleAlert className="mt-0.5 size-5 shrink-0 text-soon" aria-hidden />
-        <div>
-          <p className="font-bold">
-            Network: {p.option.networkLabel}
-          </p>
-          <p className="mt-0.5 leading-relaxed text-foreground/80">{p.option.warning}</p>
-        </div>
-      </div>
+    <span className="font-mono text-[0.9rem] leading-relaxed font-semibold">
+      {groups.map((g, i) => (
+        <React.Fragment key={i}>
+          <span className={cn("whitespace-nowrap", i === 0 || i === groups.length - 1 ? "rounded bg-primary/15 px-0.5 text-foreground dark:bg-primary/35" : "text-foreground/70")}>{g}</span>
+          {i < groups.length - 1 ? " " : ""}
+        </React.Fragment>
+      ))}
+    </span>
+  );
+}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-[11.5rem_minmax(0,1fr)] sm:items-start">
-        {p.qr ? (
-          <figure className="mx-auto w-44 sm:w-full">
-            {/* eslint-disable-next-line @next/next/no-img-element -- a server-generated data: URL, not a remote image */}
-            <img src={p.qr} alt={`QR code for the ${p.option.asset} receiving address`} width={176} height={176} className="aspect-square w-full rounded-2xl border bg-white p-2" />
-            <figcaption className="mt-1.5 text-center text-[0.7rem] text-muted-foreground">{p.option.asset === "BTC" ? "Scan: address and amount" : "Scan: address only — enter the amount yourself"}</figcaption>
-          </figure>
-        ) : null}
-        <dl className="min-w-0 space-y-3">
-          <div className="rounded-2xl border p-3">
-            <dt className="text-xs font-semibold text-muted-foreground">Send exactly</dt>
-            <dd className="mt-1 flex flex-wrap items-center justify-between gap-2">
-              <span className="font-heading text-2xl font-extrabold tabular-nums">
-                {p.cryptoAmount} <span className="text-base text-muted-foreground">{p.option.asset}</span>
+/** A big, friendly copy button that turns green for a moment. */
+function BigCopy({ value, id, state, label }: { value: string; id: string; state: ReturnType<typeof useCopy>; label: string }) {
+  const done = state.copied === id;
+  return (
+    <button
+      type="button"
+      onClick={() => state.copy(id, value)}
+      aria-label={`Copy ${label}`}
+      className={cn(
+        "inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-full px-4 text-sm font-semibold transition-all duration-200 focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none active:scale-95",
+        done ? "bg-ok text-white" : "bg-primary/10 text-primary hover:bg-primary/15 dark:bg-primary/25 dark:text-[#d4c8ff]",
+      )}
+    >
+      {done ? <Check className="size-4 animate-in zoom-in-50" strokeWidth={3} aria-hidden /> : <Copy className="size-4" aria-hidden />}
+      {done ? "Copied" : "Copy"}
+    </button>
+  );
+}
+
+const STEPS = ["Choose coin", "Send", "Confirm", "Verified"] as const;
+/** One-line guide per step, shown under each step. */
+const STEP_HINTS = ["Pick a coin", "Copy & send", "Paste TXID", "We verify"] as const;
+
+function Stepper({ current, failed, vertical }: { current: number; failed?: boolean; vertical?: boolean }) {
+  return (
+    <ol className={vertical ? "space-y-1" : "flex items-center gap-1.5"} aria-label="Payment progress">
+      {STEPS.map((s, i) => {
+        const done = i < current;
+        const active = i === current;
+        const bad = failed && i === STEPS.length - 1;
+        if (!vertical)
+          return (
+            <li key={s} aria-current={active ? "step" : undefined} className={cn("h-1.5 flex-1 rounded-full transition-colors duration-500", bad ? "bg-destructive" : done ? "bg-lime" : active ? "bg-white" : "bg-white/20")}>
+              <span className="sr-only">
+                {s}
+                {done ? " (done)" : active ? " (current)" : ""}
               </span>
-              <CopyButton label="amount" value={p.cryptoAmount} id="amount" state={copy} />
-            </dd>
-            <p className="mt-1 text-xs text-muted-foreground">
-              = {usd(p.amountCents / 100)} at {Number(p.rateUsd).toLocaleString("en-US", { maximumFractionDigits: 6 })} USD per {p.option.asset}. Network fees are paid by you, on top.
-            </p>
-          </div>
-          <div className="rounded-2xl border p-3">
-            <dt className="flex items-center justify-between gap-2 text-xs font-semibold text-muted-foreground">
-              To this {p.option.asset} address <CryptoNetworkBadge option={p.option} className="text-foreground/75" />
-            </dt>
-            <dd className="mt-1.5 flex items-start justify-between gap-2">
-              <span className="min-w-0 font-mono text-[0.84rem] leading-relaxed font-semibold break-all">{grouped(p.address)}</span>
-              <CopyButton label="address" value={p.address} id="address" state={copy} />
-            </dd>
-          </div>
-        </dl>
-      </div>
+            </li>
+          );
+        return (
+          <li key={s} aria-current={active ? "step" : undefined} className={cn("flex items-start gap-3 rounded-xl px-2.5 py-2 transition-colors duration-300", active && "bg-white/10")}>
+            <span
+              className={cn(
+                "grid size-7 shrink-0 place-items-center rounded-full text-xs font-bold transition-colors duration-500",
+                bad ? "bg-destructive text-white" : done ? "bg-lime text-graphite" : active ? "bg-white text-graphite" : "bg-white/10 text-white/50",
+              )}
+              aria-hidden
+            >
+              {bad ? <X className="size-3.5" strokeWidth={3} /> : done ? <Check className="size-3.5" strokeWidth={3} /> : i + 1}
+            </span>
+            <span className="min-w-0">
+              <span className={cn("block text-sm font-semibold", done ? "text-white/80" : active ? "text-white" : "text-white/45")}>{s}</span>
+              <span className={cn("block text-[0.7rem] leading-snug", active ? "text-white/70" : "text-white/35")}>{STEP_HINTS[i]}</span>
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
 
-      <p className={cn("flex items-center gap-2 rounded-xl px-3 py-2 text-sm", expired ? "bg-destructive/10 text-destructive" : "bg-muted/60")} aria-live="polite">
-        <Clock3 className="size-4 shrink-0" aria-hidden />
-        {expired ? (
-          <span>This quote has expired. If you haven&apos;t paid yet, close this and create a new payment for a fresh rate.</span>
-        ) : (
-          <span>
-            Rate held for <span className="font-bold tabular-nums">{left?.label}</span>. Submit your transaction by {formatDateTime(p.submitBy)}.
-          </span>
-        )}
-      </p>
+/** Rate countdown as a small ring. */
+function CountdownRing({ p }: { p: CryptoPaymentView }) {
+  const left = useCountdown(p.stage === "awaiting_payment" ? p.quoteExpiresAt : null);
+  if (!left) return null;
+  const total = Math.max(1, Date.parse(p.quoteExpiresAt) - Date.parse(p.quotedAt));
+  const pct = Math.max(0, Math.min(1, left.ms / total));
+  const r = 15;
+  const c = 2 * Math.PI * r;
+  const low = pct < 0.2;
+  return (
+    <div className="flex items-center gap-2.5" aria-live="off">
+      <svg viewBox="0 0 36 36" className="size-9 -rotate-90" aria-hidden>
+        <circle cx="18" cy="18" r={r} fill="none" stroke="currentColor" strokeWidth="3.5" className="text-white/15" />
+        <circle cx="18" cy="18" r={r} fill="none" strokeWidth="3.5" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - pct)} className={cn("transition-[stroke-dashoffset] duration-1000 ease-linear", low ? "stroke-amber-300" : "stroke-lime")} />
+      </svg>
+      <span className="leading-tight">
+        <span className="block text-[0.68rem] font-semibold tracking-wide text-white/55 uppercase">{left.ms ? "Rate locked" : "Rate expired"}</span>
+        <span className={cn("font-heading text-base font-bold tabular-nums", low ? "text-amber-300" : "text-white")}>{left.label}</span>
+      </span>
     </div>
   );
 }
 
-function ProofForm({ p, onDone }: { p: CryptoPaymentView; onDone: (p: CryptoPaymentView) => void }) {
+function StepTitle({ title, hint }: { title: string; hint?: string }) {
+  return (
+    <div>
+      <h3 className="font-heading text-xl leading-tight font-bold">{title}</h3>
+      {hint ? <p className="mt-1 text-sm text-muted-foreground">{hint}</p> : null}
+    </div>
+  );
+}
+
+function SendStep({ p, onSent }: { p: CryptoPaymentView; onSent: () => void }) {
+  const copy = useCopy();
+  const [mode, setMode] = React.useState<"copy" | "scan">("copy");
+  const left = useCountdown(p.quoteExpiresAt);
+  const expired = p.quoteExpired || (left !== null && left.ms === 0);
+  return (
+    <div className="flex flex-col gap-4 animate-in fade-in slide-in-from-right-4 duration-300">
+      <StepTitle title="Send your payment" hint="Use any wallet or exchange." />
+      <p className="flex items-center gap-2 rounded-xl bg-soon-soft px-3 py-2 text-sm font-semibold text-soon">
+        <TriangleAlert className="size-4 shrink-0" aria-hidden />
+        <span>
+          Only on <span className="underline decoration-2 underline-offset-2">{p.option.networkLabel}</span>
+        </span>
+      </p>
+
+      <div role="tablist" aria-label="How to pay" className="grid grid-cols-2 gap-1 rounded-full bg-muted p-1">
+        {(
+          [
+            ["copy", "Copy & paste", Copy],
+            ["scan", "Scan QR", QrCode],
+          ] as const
+        ).map(([id, label, Icon]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={mode === id}
+            onClick={() => setMode(id)}
+            className={cn("inline-flex h-9 items-center justify-center gap-1.5 rounded-full text-sm font-semibold transition-all duration-200", mode === id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
+          >
+            <Icon className="size-4" aria-hidden /> {label}
+          </button>
+        ))}
+      </div>
+
+      {mode === "scan" && p.qr ? (
+        <div className="flex flex-col items-center gap-2 animate-in fade-in zoom-in-95 duration-200">
+          {/* eslint-disable-next-line @next/next/no-img-element -- a server-generated data: URL, not a remote image */}
+          <img src={p.qr} alt={`QR code for the ${p.option.asset} address`} width={208} height={208} className="size-52 rounded-3xl border-4 border-white bg-white p-1.5 shadow-lg ring-1 ring-border" />
+          <p className="text-xs text-muted-foreground">{p.option.asset === "BTC" ? "Includes the amount" : "Then type the amount below"}</p>
+        </div>
+      ) : null}
+
+      <div className="divide-y overflow-hidden rounded-2xl border bg-card">
+        <div className="flex items-center justify-between gap-3 p-4">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-muted-foreground">Amount</p>
+            <p className="mt-0.5 font-heading text-[1.75rem] leading-none font-extrabold tabular-nums">
+              {p.cryptoAmount} <span className="text-base font-bold text-muted-foreground">{p.option.asset}</span>
+            </p>
+          </div>
+          <BigCopy value={p.cryptoAmount} id="amount" state={copy} label="amount" />
+        </div>
+        <div className="flex items-center justify-between gap-3 p-4">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-muted-foreground">To address</p>
+            <p className="mt-1">
+              <AddressGroups address={p.address} />
+            </p>
+          </div>
+          <BigCopy value={p.address} id="address" state={copy} label="address" />
+        </div>
+      </div>
+
+      {expired ? (
+        <p role="alert" className="flex items-center gap-2 rounded-xl bg-destructive/10 px-3 py-2.5 text-sm font-medium text-destructive">
+          <Clock3 className="size-4 shrink-0" aria-hidden /> This rate expired. Close and start again for a fresh one.
+        </p>
+      ) : null}
+
+      <button
+        type="button"
+        onClick={onSent}
+        disabled={expired}
+        className="group inline-flex h-13 w-full items-center justify-center gap-2 rounded-full bg-primary text-base font-semibold text-primary-foreground shadow-md shadow-primary/25 transition-all hover:bg-primary/90 hover:shadow-lg focus-visible:ring-3 focus-visible:ring-primary/35 focus-visible:outline-none active:scale-[0.99] disabled:opacity-50 disabled:shadow-none"
+      >
+        I&apos;ve sent it <ArrowRight className="size-5 transition-transform group-hover:translate-x-0.5" aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+const MAX_SHOT_BYTES = 5 * 1024 * 1024;
+const SHOT_TYPES = ["image/png", "image/jpeg", "image/webp"];
+
+function ConfirmStep({ p, onBack, onDone }: { p: CryptoPaymentView; onBack: () => void; onDone: (p: CryptoPaymentView) => void }) {
   const [txid, setTxid] = React.useState("");
   const [file, setFile] = React.useState<File | null>(null);
+  const [drag, setDrag] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<{ message: string; field?: string } | null>(null);
   const preview = React.useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
   React.useEffect(() => () => void (preview && URL.revokeObjectURL(preview)), [preview]);
   const evm = p.option.badge === "BEP20" || p.option.badge === "ERC20";
+  const trimmed = txid.trim();
+  const looksRight = trimmed ? (evm ? /^(0x)?[0-9a-fA-F]{64}$/.test(trimmed) : /^[0-9a-fA-F]{64}$/.test(trimmed)) : null;
+
+  const pick = (f: File | null | undefined) => {
+    if (!f) return;
+    if (!SHOT_TYPES.includes(f.type)) return setError({ message: "Use a PNG, JPEG or WebP image.", field: "screenshot" });
+    if (f.size > MAX_SHOT_BYTES) return setError({ message: "That image is over 5 MB.", field: "screenshot" });
+    setError((e) => (e?.field === "screenshot" ? null : e));
+    setFile(f);
+  };
+
+  const pasteTxid = async () => {
+    try {
+      const t = (await navigator.clipboard.readText()).trim();
+      if (t) setTxid(t);
+    } catch {
+      document.getElementById("cp-txid")?.focus();
+    }
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!txid.trim()) return setError({ message: "Enter the transaction hash from your wallet or exchange.", field: "txid" });
-    if (!file) return setError({ message: "Add a screenshot of the completed payment.", field: "screenshot" });
+    if (!trimmed) return setError({ message: "Paste the transaction ID.", field: "txid" });
+    if (looksRight === false) return setError({ message: "That transaction ID doesn't look right. Copy it again from your wallet.", field: "txid" });
+    if (!file) return setError({ message: "Add a screenshot of the payment.", field: "screenshot" });
     setBusy(true);
     try {
       const form = new FormData();
-      form.set("txid", txid.trim());
+      form.set("txid", trimmed);
       form.set("screenshot", file);
       const res = await fetch(`/api/account/crypto-payments/${encodeURIComponent(p.reference)}/proof`, { method: "POST", body: form, credentials: "same-origin", headers: { accept: "application/json" } });
       const body = (await res.json().catch(() => null)) as { payment?: CryptoPaymentView; error?: { message?: string; field?: string } } | null;
-      if (!res.ok || !body?.payment) throw new ApiError(res.status, "ERR", body?.error?.message ?? "We couldn't submit your proof. Please try again.", body?.error?.field);
+      if (!res.ok || !body?.payment) throw new ApiError(res.status, "ERR", body?.error?.message ?? "We couldn't submit that. Please try again.", body?.error?.field);
       onDone(body.payment);
     } catch (err) {
-      setError({ message: err instanceof Error ? err.message : "We couldn't submit your proof.", field: err instanceof ApiError ? err.field : undefined });
+      setError({ message: err instanceof Error ? err.message : "We couldn't submit that.", field: err instanceof ApiError ? err.field : undefined });
     } finally {
       setBusy(false);
     }
   };
 
+  const ready = Boolean(looksRight && file);
+
   return (
-    <form onSubmit={submit} className="space-y-3 rounded-2xl border bg-muted/25 p-4" noValidate>
-      <h3 className="text-sm font-bold">After you&apos;ve sent it</h3>
+    <form
+      onSubmit={submit}
+      onPaste={(e) => {
+        // Pasting an image anywhere in this step adds it as the screenshot.
+        const img = [...e.clipboardData.files].find((f) => f.type.startsWith("image/"));
+        if (img) {
+          e.preventDefault();
+          pick(img);
+        }
+      }}
+      noValidate
+      className="flex flex-col gap-5 animate-in fade-in slide-in-from-right-4 duration-300"
+    >
+      <StepTitle title="Confirm your payment" hint="Two quick things so we can find it." />
+
       <div>
-        <label htmlFor="cp-txid" className="text-sm font-semibold">
-          Transaction hash (TXID)
+        <label htmlFor="cp-txid" className="flex items-center gap-2 text-sm font-semibold">
+          <span className={cn("grid size-5 place-items-center rounded-full text-[0.68rem] font-bold transition-colors", looksRight ? "bg-ok text-white" : "bg-muted text-muted-foreground")} aria-hidden>
+            {looksRight ? <Check className="size-3" strokeWidth={3} /> : "1"}
+          </span>
+          Transaction ID
         </label>
-        <input
-          id="cp-txid"
-          value={txid}
-          onChange={(e) => setTxid(e.target.value)}
-          spellCheck={false}
-          autoComplete="off"
-          inputMode="text"
-          placeholder={evm ? "0x…" : "64-character hash"}
-          aria-invalid={error?.field === "txid" || undefined}
-          aria-describedby="cp-txid-help"
-          className="mt-1.5 h-11 w-full rounded-xl border bg-card px-3 font-mono text-[0.82rem] outline-none focus:border-primary/60 focus:ring-3 focus:ring-primary/15 aria-invalid:border-destructive"
-        />
-        <p id="cp-txid-help" className="mt-1 text-xs text-muted-foreground">
-          Find it in your wallet&apos;s transaction details or your exchange&apos;s withdrawal history.
+        <div className="relative mt-2">
+          <input
+            id="cp-txid"
+            value={txid}
+            onChange={(e) => setTxid(e.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+            placeholder={evm ? "0x…" : "Paste it here"}
+            aria-invalid={error?.field === "txid" || looksRight === false || undefined}
+            aria-describedby="cp-txid-help"
+            className={cn(
+              "h-13 w-full rounded-2xl border-2 bg-background ps-4 pe-24 font-mono text-[0.82rem] outline-none transition-colors focus:border-primary/60 dark:bg-muted/30",
+              looksRight ? "border-ok/60" : looksRight === false || error?.field === "txid" ? "border-destructive/60" : "border-border",
+            )}
+          />
+          <button type="button" onClick={pasteTxid} className="absolute top-1/2 end-2 inline-flex h-9 -translate-y-1/2 items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground transition-transform hover:bg-primary/90 active:scale-95">
+            <ClipboardPaste className="size-3.5" aria-hidden /> Paste
+          </button>
+        </div>
+        <p id="cp-txid-help" className={cn("mt-1.5 text-xs", looksRight ? "font-semibold text-ok" : looksRight === false ? "text-destructive" : "text-muted-foreground")}>
+          {looksRight ? "Looks good" : looksRight === false ? "That doesn't look complete yet" : "Find it in your wallet's transaction details."}
         </p>
       </div>
+
       <div>
-        <span className="text-sm font-semibold">Payment screenshot</span>
-        <label
-          className={cn(
-            "mt-1.5 flex cursor-pointer items-center gap-3 rounded-xl border border-dashed bg-card p-3 text-sm transition-colors hover:border-foreground/30 has-focus-visible:ring-3 has-focus-visible:ring-primary/25",
-            error?.field === "screenshot" && "border-destructive",
-          )}
-        >
-          <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-          {/* eslint-disable-next-line @next/next/no-img-element -- a local blob: preview of the chosen file */}
-          {preview ? <img src={preview} alt="" className="size-12 rounded-lg border object-cover" /> : <ImagePlus className="size-5 text-muted-foreground" aria-hidden />}
-          <span className="min-w-0 flex-1 truncate">{file ? file.name : "Choose a JPEG, PNG or WebP (max 5 MB)"}</span>
-        </label>
-        <p className="mt-1 text-xs text-muted-foreground">Stored privately; only our payments team sees it. We always verify the transaction on the blockchain itself.</p>
+        <p className="flex items-center gap-2 text-sm font-semibold">
+          <span className={cn("grid size-5 place-items-center rounded-full text-[0.68rem] font-bold transition-colors", file ? "bg-ok text-white" : "bg-muted text-muted-foreground")} aria-hidden>
+            {file ? <Check className="size-3" strokeWidth={3} /> : "2"}
+          </span>
+          Screenshot
+        </p>
+        {file && preview ? (
+          <div className="mt-2 flex items-center gap-3 rounded-2xl border-2 border-ok/50 bg-ok-soft/40 p-2.5 animate-in fade-in zoom-in-95 duration-200">
+            {/* eslint-disable-next-line @next/next/no-img-element -- a local blob: preview of the chosen file */}
+            <img src={preview} alt="Your screenshot" className="size-14 rounded-xl border object-cover" />
+            <p className="min-w-0 flex-1 truncate text-sm font-semibold">{file.name || "Pasted image"}</p>
+            <button type="button" onClick={() => setFile(null)} aria-label="Remove screenshot" className="grid size-9 place-items-center rounded-full text-muted-foreground hover:bg-card hover:text-foreground">
+              <X className="size-4" aria-hidden />
+            </button>
+          </div>
+        ) : (
+          <label
+            onDragOver={(e) => (e.preventDefault(), setDrag(true))}
+            onDragLeave={() => setDrag(false)}
+            onDrop={(e) => (e.preventDefault(), setDrag(false), pick(e.dataTransfer.files?.[0]))}
+            className={cn(
+              "mt-2 flex cursor-pointer items-center gap-3 rounded-2xl border-2 border-dashed px-4 py-4 transition-all duration-200 has-focus-visible:ring-3 has-focus-visible:ring-primary/25",
+              drag ? "scale-[1.01] border-primary bg-primary/5" : "hover:border-primary/50 hover:bg-muted/40",
+              error?.field === "screenshot" && "border-destructive/60",
+            )}
+          >
+            <input type="file" accept={SHOT_TYPES.join(",")} className="sr-only" onChange={(e) => pick(e.target.files?.[0])} />
+            <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-primary/10 text-primary dark:text-[#c4b5ff]" aria-hidden>
+              <ImagePlus className="size-5" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold">Upload or drop a screenshot</span>
+              <span className="block text-xs text-muted-foreground">Or paste it with Ctrl+V</span>
+            </span>
+          </label>
+        )}
       </div>
+
       {error ? (
-        <p role="alert" className="flex gap-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm">
-          <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
+        <p role="alert" className="flex items-center gap-2 rounded-xl bg-destructive/8 px-3 py-2.5 text-sm font-medium text-destructive animate-in fade-in">
+          <CircleAlert className="size-4 shrink-0" aria-hidden />
           {error.message}
         </p>
       ) : null}
-      <button type="submit" disabled={busy} aria-busy={busy || undefined} className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-primary text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-primary/35 focus-visible:outline-none disabled:opacity-60">
-        {busy ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <ShieldCheck className="size-4" aria-hidden />}
-        {busy ? "Submitting…" : "Submit for verification"}
-      </button>
+
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2">
+        <button type="button" onClick={onBack} disabled={busy} className="inline-flex h-13 items-center justify-center gap-1.5 rounded-full border px-5 text-sm font-semibold transition-colors hover:bg-muted">
+          <ArrowLeft className="size-4" aria-hidden /> Back
+        </button>
+        <button
+          type="submit"
+          disabled={busy}
+          aria-busy={busy || undefined}
+          className={cn(
+            "inline-flex h-13 items-center justify-center gap-2 rounded-full text-base font-semibold transition-all focus-visible:ring-3 focus-visible:ring-primary/35 focus-visible:outline-none active:scale-[0.99] disabled:opacity-70",
+            ready ? "bg-primary text-primary-foreground shadow-md shadow-primary/25 hover:bg-primary/90" : "bg-primary/80 text-primary-foreground",
+          )}
+        >
+          {busy ? <LoaderCircle className="size-5 animate-spin motion-reduce:animate-none" aria-hidden /> : <ShieldCheck className="size-5" aria-hidden />}
+          {busy ? "Submitting…" : "Submit"}
+        </button>
+      </div>
     </form>
   );
 }
 
-function StatusPanel({ p }: { p: CryptoPaymentView }) {
+function StatusStep({ p, onClose }: { p: CryptoPaymentView; onClose: () => void }) {
   const meta = CRYPTO_STAGE_META[p.stage];
+  const approved = p.stage === "approved";
+  const rejected = p.stage === "rejected";
+  const checking = p.stage === "pending_verification";
+  const what = p.product ? "your product unlocks" : p.order ? "your order is placed" : "it's added to your balance";
   return (
-    <div className="space-y-3">
-      <div className={cn("flex gap-3 rounded-2xl p-4 text-sm", p.stage === "approved" ? "bg-lime/20" : p.stage === "rejected" ? "bg-destructive/8" : "bg-secondary/60")}>
-        {p.stage === "approved" ? <CircleCheck className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden /> : p.stage === "rejected" ? <ShieldAlert className="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden /> : <Clock3 className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />}
-        <div className="min-w-0">
-          <p className="font-bold">{meta.label}</p>
-          <p className="mt-0.5 leading-relaxed text-foreground/80">{p.statusReason ?? meta.explain}</p>
-          {p.order?.outcome === "placed" && p.order.reference ? <p className="mt-1.5 font-semibold">Order {p.order.reference} is in review.</p> : null}
-          {p.order?.outcome === "not_placed" && p.order.outcomeReason ? <p className="mt-1.5">{p.order.outcomeReason}</p> : null}
-          {p.product?.outcome === "placed" ? (
-            <p className="mt-1.5 font-semibold">
-              {p.product.title} is ready.{" "}
-              <Link href={`/dashboard/digital-products/${p.product.slug}`} className="underline underline-offset-2">
-                Open My Digital Products
-              </Link>
-            </p>
-          ) : null}
-          {p.product?.outcome === "not_placed" && p.product.outcomeReason ? <p className="mt-1.5">{p.product.outcomeReason}</p> : null}
-        </div>
+    <div className="flex flex-col items-center gap-5 py-2 text-center animate-in fade-in zoom-in-95 duration-300">
+      <span className="relative grid size-20 place-items-center" aria-hidden>
+        {checking ? <span className="absolute inset-0 animate-ping rounded-full bg-primary/20 [animation-duration:2s] motion-reduce:animate-none" /> : null}
+        <span className={cn("relative grid size-20 place-items-center rounded-full", approved ? "bg-ok text-white" : rejected ? "bg-destructive text-white" : checking ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground")}>
+          {approved ? <Check className="size-10" strokeWidth={3} /> : rejected ? <X className="size-10" strokeWidth={3} /> : checking ? <ShieldCheck className="size-9" /> : <Clock3 className="size-9" />}
+        </span>
+      </span>
+      <div className="max-w-sm">
+        <h3 className="font-heading text-2xl font-bold">{approved ? "Payment approved" : checking ? "Thanks! We're on it" : meta.label}</h3>
+        <p className="mt-1.5 text-sm text-muted-foreground">
+          {approved
+            ? p.product?.outcome === "placed"
+              ? `${p.product.title} is ready.`
+              : p.order?.outcome === "placed"
+                ? `Order ${p.order.reference ?? ""} is in review.`
+                : "It's been added to your balance."
+            : checking
+              ? `We're checking it on the blockchain. Once approved, ${what}. We'll notify you.`
+              : (p.statusReason ?? meta.explain)}
+        </p>
+        {p.order?.outcome === "not_placed" && p.order.outcomeReason ? <p className="mt-1.5 text-sm">{p.order.outcomeReason}</p> : null}
+        {p.product?.outcome === "not_placed" && p.product.outcomeReason ? <p className="mt-1.5 text-sm">{p.product.outcomeReason}</p> : null}
       </div>
-      {p.held.length ? (
-        <section aria-label="Funds we're holding for you" className="rounded-2xl border border-primary/30 bg-secondary/40 p-4 text-sm">
-          <p className="flex items-center gap-2 font-bold">
-            <ShieldCheck className="size-4 text-primary" aria-hidden /> Funds we&apos;re holding for you
-          </p>
-          <ul className="mt-2 space-y-1.5">
-            {p.held.map((h, i) => (
-              <li key={i} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                <span>
-                  {h.reasonLabel}
-                  {h.amount ? <span className="text-muted-foreground"> · {h.amount}</span> : null}
-                  {h.usdCents ? <span className="text-muted-foreground"> (≈ {usd(h.usdCents / 100)})</span> : null}
-                </span>
-                <span className="font-semibold">{h.status === "open" ? "Held — we'll return or credit it" : h.status === "credited" ? "Added to your balance" : "Returned to you"}</span>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-2 text-xs text-muted-foreground">Nothing you sent is kept: our team returns it on-chain or adds it to your balance, and contacts you if we need your return address.</p>
-        </section>
-      ) : null}
-      <dl className="divide-y rounded-2xl border text-sm">
-        {[
-          ["Amount", `${p.cryptoAmount} ${p.option.asset} · ${usd(p.amountCents / 100)}`],
-          ["Network", p.option.networkLabel],
-          ["Submitted", p.submittedAt ? formatDateTime(p.submittedAt) : "—"],
-        ].map(([k, v]) => (
-          <div key={k} className="flex justify-between gap-3 px-3.5 py-2.5">
+
+      <dl className="w-full max-w-sm divide-y rounded-2xl border text-sm">
+        {(
+          [
+            ["Amount", `${p.cryptoAmount} ${p.option.asset}`],
+            ["Payment ID", p.reference],
+          ] as const
+        ).map(([k, v]) => (
+          <div key={k} className="flex justify-between gap-3 px-4 py-2.5">
             <dt className="text-muted-foreground">{k}</dt>
-            <dd className="min-w-0 text-end font-medium">{v}</dd>
+            <dd className="font-semibold">{v}</dd>
           </div>
         ))}
         {p.txid ? (
-          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+          <div className="flex justify-between gap-3 px-4 py-2.5">
             <dt className="text-muted-foreground">Transaction</dt>
-            <dd className="min-w-0">
-              <a href={p.explorerUrl ?? "#"} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-1 font-mono text-[0.78rem] font-semibold text-primary hover:underline">
-                <span className="truncate">{p.txid.slice(0, 10)}…{p.txid.slice(-8)}</span> <ExternalLink className="size-3.5 shrink-0" aria-hidden />
+            <dd>
+              <a href={p.explorerUrl ?? "#"} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-mono text-[0.78rem] font-semibold text-primary hover:underline dark:text-[#c4b5ff]">
+                {p.txid.slice(0, 8)}…{p.txid.slice(-6)} <ExternalLink className="size-3.5" aria-hidden />
               </a>
             </dd>
           </div>
         ) : null}
       </dl>
+
+      {p.held.length ? (
+        <div className="w-full max-w-sm rounded-2xl bg-secondary/50 p-3.5 text-start text-sm">
+          <p className="font-semibold">We&apos;re holding some funds for you</p>
+          <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+            {p.held.map((h, i) => (
+              <li key={i}>
+                {h.reasonLabel}
+                {h.amount ? ` · ${h.amount}` : ""} · {h.status === "open" ? "we'll return or credit it" : h.status === "credited" ? "added to your balance" : "returned to you"}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      <div className="grid w-full max-w-sm grid-cols-1 gap-2 sm:grid-cols-2">
+        {approved && p.product?.outcome === "placed" ? (
+          <Link href={`/dashboard/digital-products/${p.product.slug}`} className="inline-flex h-12 items-center justify-center gap-1.5 rounded-full bg-primary text-sm font-semibold text-primary-foreground hover:bg-primary/90 sm:col-span-2">
+            Open my product <ArrowRight className="size-4" aria-hidden />
+          </Link>
+        ) : null}
+        <button type="button" onClick={onClose} className="inline-flex h-12 items-center justify-center rounded-full bg-foreground text-sm font-semibold text-background hover:bg-foreground/90">
+          Done
+        </button>
+        <Link href={transactionsHref()} className="inline-flex h-12 items-center justify-center gap-1.5 rounded-full border text-sm font-semibold hover:bg-muted">
+          Transactions <ArrowRight className="size-4" aria-hidden />
+        </Link>
+      </div>
     </div>
   );
 }
 
 /**
- * The crypto checkout: choose a wallet (unless preselected) → quote with amount, address, QR and countdown →
- * submit TXID and screenshot → status. `resume` reopens an existing payment where the customer left off.
+ * The crypto checkout, one step at a time: choose a coin (unless preselected) → send → confirm (TXID + screenshot)
+ * → status. `resume` reopens an existing payment where the customer left off.
  */
 export function CryptoCheckoutDialog({
   open,
@@ -403,6 +615,7 @@ export function CryptoCheckoutDialog({
   const [choice, setChoice] = React.useState<CryptoOptionId | null>(preselected ?? null);
   const [requestKey, setRequestKey] = React.useState(() => crypto.randomUUID().replace(/-/g, ""));
   const [payment, setPayment] = React.useState<CryptoPaymentView | null>(resume ?? null);
+  const [sent, setSent] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   // Callers remount this with a `key` when the payment or the preselected option changes.
@@ -411,7 +624,7 @@ export function CryptoCheckoutDialog({
   const blocked = avail.data ? (avail.data.reason ?? ((order || product) && !avail.data.checkoutOpen ? "Ordering isn't open yet, so this can't be paid for. Nothing has been charged." : null)) : null;
 
   const quote = async () => {
-    if (!choice) return setError("Choose a coin and network.");
+    if (!choice) return setError("Choose a coin.");
     setBusy(true);
     setError(null);
     try {
@@ -421,6 +634,7 @@ export function CryptoCheckoutDialog({
         body: JSON.stringify(order ? { optionId: choice, order } : product ? { optionId: choice, product: { slug: product.slug } } : { optionId: choice, amountCents }),
       });
       setPayment(res.payment);
+      setSent(false);
       onChanged?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : "We couldn't create the payment. Please try again.");
@@ -434,6 +648,7 @@ export function CryptoCheckoutDialog({
     if (!o) {
       if (payment && !resume) setRequestKey(crypto.randomUUID().replace(/-/g, ""));
       setError(null);
+      setSent(false);
       if (!resume) setPayment(null);
       void live?.refreshWallet();
     }
@@ -442,116 +657,146 @@ export function CryptoCheckoutDialog({
   const amount = payment?.amountCents ?? amountCents ?? null;
   const forProduct = Boolean(product || payment?.product);
   const forOrder = Boolean(order || payment?.order) || forProduct;
-  const title = !payment ? "Pay with crypto" : payment.stage === "awaiting_payment" ? `Send ${payment.option.asset}` : CRYPTO_STAGE_META[payment.stage].label;
+  const awaiting = payment?.stage === "awaiting_payment";
+  const step = !payment ? 0 : awaiting ? (sent ? 2 : 1) : payment.stage === "approved" ? 4 : 3;
+  const failed = payment?.stage === "rejected" || payment?.stage === "expired" || payment?.stage === "cancelled";
+  const purpose = forProduct ? (payment?.product?.title ?? product?.title ?? "Digital product") : forOrder ? (payment?.order?.serviceName ?? orderLabel ?? "Your order") : "Add funds";
+  const asset = payment?.option ?? options.find((o) => o.id === choice) ?? null;
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent showCloseButton={false} className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 max-sm:top-auto max-sm:bottom-0 max-sm:max-w-full max-sm:translate-y-0 max-sm:rounded-b-none sm:max-w-xl">
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="relative isolate overflow-hidden bg-graphite px-5 pt-5 pb-5 text-white dark:bg-[#17181e]">
-            <div className="pointer-events-none absolute -top-20 -end-16 -z-10 size-56 rounded-full bg-primary/40 blur-3xl" aria-hidden />
+      <DialogContent
+        showCloseButton={false}
+        className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden rounded-[1.75rem] p-0 max-sm:top-auto max-sm:bottom-0 max-sm:max-h-[calc(100dvh-0.5rem)] max-sm:max-w-full max-sm:translate-y-0 max-sm:rounded-b-none sm:max-w-[46rem]"
+      >
+        <DialogTitle className="sr-only">Pay with crypto</DialogTitle>
+        <DialogDescription className="sr-only">
+          {purpose}
+          {amount != null ? `, ${usd(amount / 100)}` : ""}
+        </DialogDescription>
+        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto overscroll-contain md:grid-cols-[15.5rem_minmax(0,1fr)] md:overflow-hidden">
+          {/* Summary: a sidebar on wide screens, a compact header on phones. */}
+          <aside className="relative isolate overflow-hidden bg-graphite p-5 text-white md:flex md:flex-col md:p-6 dark:bg-[#15161c]">
+            <div className="pointer-events-none absolute -top-24 -end-20 -z-10 size-64 rounded-full bg-primary/50 blur-3xl" aria-hidden />
+            <div className="pointer-events-none absolute -bottom-24 -start-20 -z-10 size-56 rounded-full bg-lime/15 blur-3xl" aria-hidden />
             <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <DialogTitle className="font-heading text-lg font-bold text-white">{title}</DialogTitle>
-                <DialogDescription className="text-sm text-white/65">
-                  {forProduct ? (payment?.product?.title ?? product?.title ?? "Digital product") : forOrder ? (payment?.order?.serviceName ?? orderLabel ?? "For your order") : "Add funds to your balance"} · verified on the blockchain by two team members
-                </DialogDescription>
+              <div className="flex min-w-0 items-center gap-3">
+                {asset ? (
+                  <CryptoIcon symbol={asset.asset} chain={asset.chain} className="size-11 shrink-0 animate-in zoom-in-75 duration-300" />
+                ) : (
+                  <span className="grid size-11 shrink-0 place-items-center rounded-full bg-white/10" aria-hidden>
+                    <Lock className="size-5" />
+                  </span>
+                )}
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-white/60">{purpose}</p>
+                  <p className="font-heading text-2xl leading-tight font-extrabold tabular-nums">{amount != null ? usd(amount / 100) : "—"}</p>
+                </div>
               </div>
-              <button type="button" onClick={() => close(false)} aria-label="Close" className="grid size-9 shrink-0 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white">
+              <button type="button" onClick={() => close(false)} aria-label="Close" className="grid size-9 shrink-0 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white focus-visible:ring-3 focus-visible:ring-white/30 focus-visible:outline-none md:hidden">
                 <X className="size-4" aria-hidden />
               </button>
             </div>
-            <div className="mt-4 flex items-end justify-between gap-3">
-              <div>
-                <p className="text-xs text-white/55">{forProduct ? "Price" : forOrder ? "Order total" : "Amount"}</p>
-                <p className="font-heading text-3xl font-extrabold tabular-nums">{amount != null ? usd(amount / 100) : "—"}</p>
-              </div>
-              {payment ? (
-                <span className="flex items-center gap-2 rounded-full bg-white/10 py-1 ps-1 pe-3 text-sm font-semibold">
-                  <CryptoIcon symbol={payment.option.asset} chain={payment.option.chain} className="size-7" /> {payment.option.asset} <CryptoNetworkBadge option={payment.option} className="text-white/80" />
-                </span>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="space-y-4 p-5">
             {payment ? (
-              payment.stage === "awaiting_payment" ? (
-                <>
-                  <PayPanel p={payment} />
-                  <ProofForm p={payment} onDone={(p) => (setPayment(p), onChanged?.())} />
-                </>
+              <p className="mt-3 inline-flex max-w-full items-center gap-1.5 truncate rounded-full bg-white/10 px-3 py-1 text-xs font-semibold">
+                {payment.cryptoAmount} {payment.option.asset} · {payment.option.badge}
+              </p>
+            ) : null}
+
+            <div className="mt-4 md:hidden">
+              <Stepper current={step} failed={failed} />
+              <p className="mt-2 flex items-center justify-between text-xs font-semibold text-white/70">
+                <span>
+                  Step {Math.min(step + 1, 4)} of 4 · {STEPS[Math.min(step, 3)]}
+                </span>
+                {awaiting && payment ? <MobileTimer p={payment} /> : null}
+              </p>
+              <p className="mt-0.5 text-xs text-white/55">{STEP_HINTS[Math.min(step, 3)]}</p>
+            </div>
+
+            <div className="mt-7 hidden md:block">
+              <Stepper current={step} failed={failed} vertical />
+            </div>
+            <div className="mt-auto hidden pt-6 md:block">{awaiting && payment ? <CountdownRing p={payment} /> : <p className="flex items-center gap-2 text-xs text-white/55"><ShieldCheck className="size-4" aria-hidden /> Checked by our team on the blockchain</p>}</div>
+          </aside>
+
+          <div className="relative min-w-0 p-5 sm:p-7 md:overflow-y-auto">
+            <button type="button" onClick={() => close(false)} aria-label="Close" className="absolute top-4 end-4 hidden size-9 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none md:grid">
+              <X className="size-4" aria-hidden />
+            </button>
+
+            {payment ? (
+              awaiting ? (
+                sent ? (
+                  <ConfirmStep key="confirm" p={payment} onBack={() => setSent(false)} onDone={(p) => (setPayment(p), onChanged?.())} />
+                ) : (
+                  <SendStep key="send" p={payment} onSent={() => setSent(true)} />
+                )
               ) : (
-                <StatusPanel p={payment} />
+                <StatusStep p={payment} onClose={() => close(false)} />
               )
             ) : avail.loading ? (
-              <div className="grid grid-cols-1 gap-2 min-[480px]:grid-cols-2" aria-label="Loading payment options">
-                {[0, 1, 2, 3].map((i) => (
+              <div className="space-y-3" aria-label="Loading payment options">
+                <div className="h-7 w-40 animate-pulse rounded-lg bg-muted motion-reduce:animate-none" />
+                {[0, 1, 2].map((i) => (
                   <div key={i} className="h-16 animate-pulse rounded-2xl bg-muted motion-reduce:animate-none" />
                 ))}
               </div>
             ) : avail.error || blocked ? (
-              <p role="status" className="flex gap-2.5 rounded-2xl border border-soon/30 bg-soon-soft/50 p-4 text-sm">
-                <Lock className="mt-0.5 size-4 shrink-0 text-soon" aria-hidden />
-                {avail.error ?? blocked}
-              </p>
-            ) : (
-              <>
-                <section aria-labelledby="cp-choose">
-                  <h3 id="cp-choose" className="mb-2.5 text-sm font-bold">
-                    Choose coin and network
-                  </h3>
-                  <CryptoOptionPicker options={options} value={choice} onChange={setChoice} amountCents={amountCents ?? null} />
-                </section>
-                <ol className="space-y-2 text-sm">
-                  {["We lock an exchange rate for you and show the exact amount and our wallet address.", "You send it from your own wallet or exchange — on the network shown.", "You submit the transaction hash and a screenshot.", order ? "Two team members verify it on the blockchain; then your order is placed." : "Two team members verify it on the blockchain; then it's added to your balance."].map((s, i) => (
-                    <li key={s} className="flex gap-2.5">
-                      <span className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-[0.68rem] font-bold" aria-hidden>
-                        {i + 1}
-                      </span>
-                      {s}
-                    </li>
-                  ))}
-                </ol>
-                <p className="flex gap-2 rounded-xl bg-muted/60 p-3 text-xs leading-relaxed text-muted-foreground">
-                  <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-                  Sociotix will never ask for your private key, seed phrase or wallet password. Anyone who does is not us.
+              <div className="flex flex-col items-center gap-3 py-8 text-center">
+                <span className="grid size-14 place-items-center rounded-full bg-soon-soft text-soon" aria-hidden>
+                  <Lock className="size-6" />
+                </span>
+                <p role="status" className="max-w-xs text-sm">
+                  {avail.error ?? blocked}
                 </p>
-              </>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-5 animate-in fade-in duration-300">
+                <StepTitle title="Choose a coin" hint="Pick what you'll send. We'll lock the rate for 30 minutes." />
+                <CryptoOptionPicker options={options} value={choice} onChange={(id) => (setChoice(id), setError(null))} amountCents={amountCents ?? null} className="min-[480px]:grid-cols-1 sm:grid-cols-2" />
+                {error ? (
+                  <p role="alert" className="flex items-center gap-2 rounded-xl bg-destructive/8 px-3 py-2.5 text-sm font-medium text-destructive">
+                    <CircleAlert className="size-4 shrink-0" aria-hidden />
+                    {error}
+                  </p>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={quote}
+                  disabled={busy || !choice}
+                  aria-busy={busy || undefined}
+                  className="group inline-flex h-13 w-full items-center justify-center gap-2 rounded-full bg-primary text-base font-semibold text-primary-foreground shadow-md shadow-primary/25 transition-all hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-primary/35 focus-visible:outline-none active:scale-[0.99] disabled:opacity-50 disabled:shadow-none"
+                >
+                  {busy ? <LoaderCircle className="size-5 animate-spin motion-reduce:animate-none" aria-hidden /> : null}
+                  {busy ? "Locking your rate…" : "Continue"}
+                  {busy ? null : <ArrowRight className="size-5 transition-transform group-hover:translate-x-0.5" aria-hidden />}
+                </button>
+                <p className="flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
+                  <ShieldAlert className="size-3.5 shrink-0" aria-hidden /> We&apos;ll never ask for your recovery phrase or private key.
+                </p>
+              </div>
             )}
-          </div>
-        </div>
 
-        <div className="space-y-2 border-t bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          {/* Errors sit next to the action that caused them, so they're visible without scrolling on a phone. */}
-          {error ? (
-            <p role="alert" className="flex gap-2 rounded-2xl border border-destructive/30 bg-destructive/5 p-3 text-sm">
-              <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
-              {error}
-            </p>
-          ) : null}
-          {!payment && !blocked && !avail.error && !avail.loading ? (
-            <button
-              type="button"
-              onClick={quote}
-              disabled={busy || !choice}
-              aria-busy={busy || undefined}
-              className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-primary/35 focus-visible:outline-none disabled:opacity-60"
-            >
-              {busy ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <Lock className="size-4" aria-hidden />}
-              {busy ? "Getting a rate…" : "Get payment details"}
-            </button>
-          ) : payment && payment.stage !== "awaiting_payment" ? (
-            <Link href={transactionsHref()} className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-full border text-sm font-semibold hover:bg-muted">
-              View in Transactions <ArrowRight className="size-4" aria-hidden />
-            </Link>
-          ) : null}
-          <button type="button" onClick={() => close(false)} className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-full border text-sm font-semibold transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none">
-            {payment?.stage === "awaiting_payment" ? "I'll finish later" : "Close"}
-          </button>
+            {awaiting && !sent ? (
+              <button type="button" onClick={() => close(false)} className="mx-auto mt-3 block text-sm font-semibold text-muted-foreground hover:text-foreground">
+                Finish later
+              </button>
+            ) : null}
+          </div>
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function MobileTimer({ p }: { p: CryptoPaymentView }) {
+  const left = useCountdown(p.quoteExpiresAt);
+  if (!left) return null;
+  return (
+    <span className="inline-flex items-center gap-1 tabular-nums">
+      <Clock3 className="size-3.5" aria-hidden /> {left.label}
+    </span>
   );
 }
 

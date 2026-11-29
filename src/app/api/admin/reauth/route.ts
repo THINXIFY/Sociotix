@@ -4,9 +4,9 @@ import { reauthenticate } from "@/server/auth/staff";
 import { getDb } from "@/server/db/client";
 import { assertSameOrigin, privateJson, route } from "@/server/http";
 
-const body = z.object({ password: z.string().min(1).max(200), code: z.string().min(6).max(12) }).strict();
+const body = z.object({ password: z.string().min(1).max(200), code: z.string().min(5).max(12) }).strict();
 
-/** Re-enter password + authenticator code; unlocks sensitive staff actions for 10 minutes. */
+/** Re-enter password + PIN or authenticator code; unlocks sensitive staff actions for 10 minutes. */
 export const POST = route(async (request) => {
   assertSameOrigin(request);
   const ctx = await requireStaffSession();

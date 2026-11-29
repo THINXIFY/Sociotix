@@ -24,6 +24,8 @@ export const LIMITS = {
   resetIp: { limit: 10, windowSeconds: 60 * 60 },
   mfaSession: { limit: 5, windowSeconds: 5 * 60 },
   mfaUser: { limit: 10, windowSeconds: 15 * 60 },
+  /** A 5-digit PIN has only 100,000 values: 5 wrong tries lock it for 15 minutes. */
+  pinUser: { limit: 5, windowSeconds: 15 * 60 },
   reauthUser: { limit: 5, windowSeconds: 15 * 60 },
   tokenIp: { limit: 30, windowSeconds: 10 * 60 },
 } as const satisfies Record<string, Limit>;

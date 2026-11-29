@@ -9,7 +9,8 @@
 export const USER_STATUS = ["active", "locked", "disabled"] as const;
 export const SESSION_KIND = ["customer", "staff"] as const;
 export const AUTH_TOKEN_PURPOSE = ["verify_email", "reset_password", "staff_invite"] as const;
-export const MFA_TYPE = ["totp"] as const;
+/** totp: an authenticator app. pin: a 5-digit PIN chosen by the staff member (argon2id hash, encrypted). */
+export const MFA_TYPE = ["totp", "pin"] as const;
 export const ACCOUNT_TYPE = ["personal", "business"] as const;
 export const DATE_FORMAT = ["mdy", "dmy", "iso"] as const;
 /** Customer onboarding (mirrors `src/lib/onboarding.ts`): what the customer wants from Sociotix, and how the welcome flow ended. "existing" marks accounts that predate it, so they are never interrupted. */

@@ -18,7 +18,8 @@ import { resetEnvCache } from "@/server/env";
 import { AppError } from "@/server/errors";
 import { tronHex20 } from "@/server/payments/crypto/addresses";
 import { setChainFetcherForTests, TRANSFER_TOPIC } from "@/server/payments/crypto/chain";
-import { confirmOptionAddress, optionsForStaff, SEED_RECEIVING_ADDRESSES, setOptionAddress, updateOptionSettings, verifyOptionOwnership } from "@/server/payments/crypto/options";
+import { confirmOptionAddress, optionsForStaff, quickSetupOptions, SEED_RECEIVING_ADDRESSES, setOptionAddress, updateOptionSettings, verifyOptionOwnership } from "@/server/payments/crypto/options";
+import { POST as setupRoute } from "@/app/api/admin/payments/crypto/options/setup/route";
 import {
   approveCryptoPayment,
   createCryptoPayment,
@@ -719,5 +720,61 @@ describe("held funds: nothing received is ever kept silently", () => {
 
   it("the ledger's held liability always equals the open held items", async () => {
     expect((await reconcile(db)).exceptions.filter((e) => e.code === "crypto_held_mismatch" || e.code === "wallet_total_mismatch" || e.code === "ledger_unbalanced")).toEqual([]);
+  });
+});
+
+describe("one-step wallet setup (admin-friendly)", () => {
+  const post = (body: object) => (setupRoute as unknown as (r: Request, c: unknown) => Promise<Response>)(new Request(`${ORIGIN}/api/admin/payments/crypto/options/setup`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/json" }, body: JSON.stringify(body) }), {});
+
+  it("needs both confirmations, all three wallet permissions and a fresh re-authentication", async () => {
+    setCrypto(true);
+    const body = { ids: ["eth", "bnb_bep20"], addressesMatch: true, controlsWallets: true };
+    expect(await codeOf(quickSetupOptions(db, staffOf(owner), { ...body, addressesMatch: false }))).toBe("ZOD");
+    expect(await codeOf(quickSetupOptions(db, staffOf(owner), { ...body, controlsWallets: undefined }))).toBe("ZOD");
+    expect(await codeOf(quickSetupOptions(db, staffOf(owner), { ...body, ids: ["doge"] }))).toBe("ZOD");
+    expect(await codeOf(quickSetupOptions(db, staffOf(owner), { ...body, note: "recovery phrase: abandon abandon" }))).toBe("VALIDATION_FAILED");
+
+    // A finance reviewer has Approve deposits but not Security settings: refused.
+    signInAs("staff", A.token);
+    await markReauthenticated(db, A.sessionId);
+    expect((await post(body)).status).toBe(403);
+    // The owner, without a fresh confirmation: asked to re-authenticate.
+    signInAs("staff", owner.token);
+    const r = await post(body);
+    expect(r.status).toBe(403);
+    expect(((await r.json()) as { error: { code: string } }).error.code).toBe("REAUTH_REQUIRED");
+    expect((await db.select().from(cryptoPaymentOptions).where(eq(cryptoPaymentOptions.id, "eth")))[0]!.enabled).toBe(false);
+  });
+
+  it("confirms, records the owner's attestation and turns wallets on together, audited under that person", async () => {
+    signInAs("staff", owner.token);
+    await markReauthenticated(db, owner.sessionId);
+    const r = await post({ ids: ["eth", "bnb_bep20"], addressesMatch: true, controlsWallets: true, note: "Checked in my wallet app." });
+    expect(r.status).toBe(200);
+    const view = (await r.json()) as { options: { id: string; live: boolean }[] };
+    expect(view.options.filter((o) => o.live).map((o) => o.id).sort()).toEqual(["bnb_bep20", "eth", "usdt_trc20"]);
+    const rows = await db.select().from(cryptoPaymentOptions);
+    for (const id of ["eth", "bnb_bep20"]) {
+      const row = rows.find((x) => x.id === id)!;
+      expect(row).toMatchObject({ enabled: true, addressConfirmedBy: owner.user.id, ownershipVerifiedBy: owner.user.id });
+      expect(row.ownershipEvidence).toContain("owner attestation");
+      expect(row.ownershipEvidence).toContain("Checked in my wallet app.");
+    }
+    const audits = await db.select({ a: auditLog.action, by: auditLog.actorUserId }).from(auditLog).where(and(eq(auditLog.targetType, "crypto_payment_option"), eq(auditLog.targetId, "eth")));
+    expect(audits.filter((x) => x.by === owner.user.id).map((x) => x.a)).toEqual(expect.arrayContaining(["crypto.address_confirmed", "crypto.ownership_verified", "crypto.option_updated"]));
+    // Customers see them straight away.
+    expect((await cryptoAvailability(db)).options.map((o) => o.id)).toEqual(expect.arrayContaining(["eth", "bnb_bep20", "usdt_trc20"]));
+  });
+
+  it("keeps the two-person rule for an address the same person changed, all or nothing", async () => {
+    // The owner changed BTC's address earlier in this file, so they can't confirm it themselves.
+    const before = await db.select().from(cryptoPaymentOptions).where(eq(cryptoPaymentOptions.id, "usdt_bep20"));
+    expect(await codeOf(quickSetupOptions(db, staffOf(owner), { ids: ["usdt_bep20", "btc"], addressesMatch: true, controlsWallets: true }))).toBe("CONFLICT");
+    // Nothing changed for the wallet listed first either (one transaction).
+    expect(await db.select().from(cryptoPaymentOptions).where(eq(cryptoPaymentOptions.id, "usdt_bep20"))).toEqual(before);
+    // Switching off still works with a single change, and switches them off for customers.
+    await updateOptionSettings(db, staffOf(owner), "eth", { enabled: false });
+    await updateOptionSettings(db, staffOf(owner), "bnb_bep20", { enabled: false });
+    expect((await cryptoAvailability(db)).options.map((o) => o.id)).toEqual(["usdt_trc20"]);
   });
 });

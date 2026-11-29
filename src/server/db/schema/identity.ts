@@ -96,7 +96,7 @@ export const mfaFactors = pgTable(
     lastUsedStep: bigint("last_used_step", { mode: "number" }),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("mfa_factors_one_totp_key").on(t.userId).where(sql`${t.type} = 'totp'`), check("mfa_factors_type_check", oneOf(t.type, MFA_TYPE))],
+  (t) => [uniqueIndex("mfa_factors_one_totp_key").on(t.userId).where(sql`${t.type} = 'totp'`), uniqueIndex("mfa_factors_one_pin_key").on(t.userId).where(sql`${t.type} = 'pin'`), check("mfa_factors_type_check", oneOf(t.type, MFA_TYPE))],
 );
 
 export const mfaRecoveryCodes = pgTable(

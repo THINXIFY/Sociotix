@@ -13,7 +13,7 @@
 export const PRIVACY_POLICY = {
   status: "published" as "draft" | "published",
   /** ISO date (YYYY-MM-DD) the approved text takes effect. Set when the revised text is approved; never earlier. */
-  lastUpdated: "2026-11-01" as string | null,
+  lastUpdated: "2026-11-30" as string | null,
   /** Name of the business responsible for personal data (the controller). */
   controllerName: "Sociotix" as string | null,
   /** Registered or postal address. Optional: when absent, the policy gives email-only contact. */

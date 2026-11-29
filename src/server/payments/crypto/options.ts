@@ -251,3 +251,50 @@ export async function updateOptionSettings(db: Db, staff: Staff, id: string, raw
     await audit(tx, { actorUserId: staff.userId, actorType: "staff", action: "crypto.option_updated", targetType: "crypto_payment_option", targetId: row.id, before: { minCents: row.minCents, maxCents: row.maxCents, confirmations: row.confirmations, enabled: row.enabled }, after: next, ip: client.ip, userAgent: client.userAgent });
   });
 }
+
+/* One-step setup -------------------------------------------------------------- */
+
+export const quickSetupSchema = z
+  .object({
+    ids: z.array(z.enum(CRYPTO_OPTION_IDS)).min(1, "Choose at least one wallet.").max(CRYPTO_OPTION_IDS.length),
+    /** "I compared each address with the Receive screen of my own wallet app, and they match." */
+    addressesMatch: z.literal(true, { message: "Confirm that each address matches your wallet app." }),
+    /** "Sociotix controls these wallets." */
+    controlsWallets: z.literal(true, { message: "Confirm that Sociotix controls these wallets." }),
+    note: z.string().trim().max(300).optional().default(""),
+  })
+  .strict();
+
+/**
+ * Turns on one or more wallets in a single step, for a staff member who holds all three permissions (Approve
+ * deposits, Security settings, Payments: Manage — the owner by default) in a re-authenticated session. For each
+ * wallet it records, under that person's name and in the audit log, the same three things as the separate steps:
+ * the address was checked against the wallet app, Sociotix controls the wallet (their attestation), and it's enabled.
+ * The two-person rule for a CHANGED address still applies: whoever entered an address can't confirm it.
+ */
+export async function quickSetupOptions(db: Db, staff: Staff, raw: unknown, client: Client = {}) {
+  const input = quickSetupSchema.parse(raw);
+  if (SECRET_LIKE.test(input.note)) throw new AppError("VALIDATION_FAILED", "Never enter a private key, seed phrase or recovery phrase.", { details: { field: "note" } });
+  const ids = [...new Set(input.ids)];
+  return db.transaction(async (tx) => {
+    const done: string[] = [];
+    for (const id of ids) {
+      const row = await lockOption(tx, id);
+      const meta = CRYPTO_OPTIONS[row.id as CryptoOptionId];
+      if (!checkAddress(meta, row.address).ok) throw errors.conflict(`${meta.asset} (${meta.networkLabel}): the stored address is invalid. Replace it first.`);
+      if (!row.addressConfirmedAt && row.addressSetBy === staff.userId)
+        throw errors.conflict(`${meta.asset} (${meta.networkLabel}): you entered this address, so a different staff member must confirm it.`);
+      const now = new Date();
+      const set: Partial<typeof cryptoPaymentOptions.$inferInsert> = { enabled: true, updatedBy: staff.userId, updatedAt: now };
+      if (!row.addressConfirmedAt) Object.assign(set, { addressConfirmedBy: staff.userId, addressConfirmedAt: now });
+      if (!row.ownershipVerifiedAt)
+        Object.assign(set, { ownershipVerifiedBy: staff.userId, ownershipVerifiedAt: now, ownershipEvidence: `owner attestation: confirmed in the admin panel that Sociotix controls this wallet.${input.note ? ` Note: ${input.note}` : ""}`.slice(0, 500) });
+      await tx.update(cryptoPaymentOptions).set(set).where(eq(cryptoPaymentOptions.id, row.id));
+      if (!row.addressConfirmedAt) await audit(tx, { actorUserId: staff.userId, actorType: "staff", action: "crypto.address_confirmed", targetType: "crypto_payment_option", targetId: row.id, after: { address: row.address, via: "quick_setup" }, ip: client.ip, userAgent: client.userAgent });
+      if (!row.ownershipVerifiedAt) await audit(tx, { actorUserId: staff.userId, actorType: "staff", action: "crypto.ownership_verified", targetType: "crypto_payment_option", targetId: row.id, after: { address: row.address, method: "owner_attestation", via: "quick_setup" }, ip: client.ip, userAgent: client.userAgent });
+      if (!row.enabled) await audit(tx, { actorUserId: staff.userId, actorType: "staff", action: "crypto.option_updated", targetType: "crypto_payment_option", targetId: row.id, before: { enabled: false }, after: { enabled: true, via: "quick_setup" }, ip: client.ip, userAgent: client.userAgent });
+      done.push(row.id);
+    }
+    return done;
+  });
+}

@@ -14,7 +14,7 @@ async function Content({ searchParams }: { searchParams: Promise<Record<string, 
   if (ctx?.mfaComplete) redirect(safeNext(sp.next, "/admin"));
   return (
     <>
-      <AuthHeading title="Sign in to admin" description="Use your staff email and password. You'll confirm with your authenticator app next." />
+      <AuthHeading title="Sign in to admin" description="Use your staff email and password. You'll confirm with your PIN or authenticator app next." />
       <StaffLoginForm next={safeNext(sp.next, "/admin")} notice={sp.signedOut ? "You've been signed out." : undefined} />
     </>
   );

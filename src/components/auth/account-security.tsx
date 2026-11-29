@@ -2,10 +2,10 @@
 
 import * as React from "react";
 import { KeyRound, Laptop, LogOut, MonitorSmartphone, ShieldCheck, Smartphone } from "lucide-react";
-import { changePasswordAction, revokeOtherSessionsAction, revokeSessionAction, signOutEverywhereAction, staffReauthAction } from "@/app/actions/account";
+import { changePasswordAction, revokeOtherSessionsAction, revokeSessionAction, signOutEverywhereAction, staffPinAction, staffReauthAction, staffRemoveMethodAction } from "@/app/actions/account";
 import { cn } from "@/lib/utils";
 import { AuthField, AuthInput, type AuthState, fieldAria, FormAlert, PasswordInput, SubmitButton } from "./fields";
-import { RecoveryCodes } from "./staff-forms";
+import { PinFields, RecoveryCodes } from "./staff-forms";
 
 /** Sign-in & security panels shared by the customer dashboard and the admin panel. */
 
@@ -118,44 +118,122 @@ export function PasswordPanel({ kind }: { kind: "customer" | "staff" }) {
   );
 }
 
-export function TwoStepPanel({ remaining, low }: { remaining: number; low?: boolean }) {
-  const [state, action] = React.useActionState(staffReauthAction, {} as AuthState);
-  const [open, setOpen] = React.useState(Boolean(low));
+type Methods = { authenticator: boolean; pin: boolean };
+type Mode = null | "codes" | "pin" | "remove-pin" | "remove-app";
+
+/** Password + current second step, asked before any change here. */
+function ConfirmFields({ errors, methods }: { errors?: Record<string, string>; methods: Methods }) {
+  const label = methods.pin && methods.authenticator ? "Current PIN or authenticator code" : methods.pin ? "Current PIN" : "Authenticator code";
   return (
-    <Panel id="sec-mfa" title="Two-step verification" description="Required for every staff account." icon={ShieldCheck}>
+    <>
+      <AuthField id="password" label="Password" error={errors?.password}>
+        <PasswordInput {...fieldAria("password", errors?.password)} autoComplete="current-password" required />
+      </AuthField>
+      <AuthField id="code" label={label} error={errors?.code}>
+        <AuthInput {...fieldAria("code", errors?.code)} type={methods.pin ? "password" : "text"} inputMode="numeric" autoComplete={methods.pin ? "off" : "one-time-code"} maxLength={7} required className="font-mono tracking-[0.3em]" />
+      </AuthField>
+    </>
+  );
+}
+
+export function TwoStepPanel({ remaining, low, methods = { authenticator: true, pin: false } }: { remaining: number; low?: boolean; methods?: Methods }) {
+  const [codesState, codesAction] = React.useActionState(staffReauthAction, {} as AuthState);
+  const [pinState, pinAction] = React.useActionState(staffPinAction, {} as AuthState);
+  const [removeState, removeAction] = React.useActionState(staffRemoveMethodAction, {} as AuthState);
+  const [mode, setMode] = React.useState<Mode>(low ? "codes" : null);
+  const both = methods.pin && methods.authenticator;
+  const done = (pinState.done && pinState.message) || (removeState.done && removeState.message) || null;
+  const cancel = (
+    <button type="button" className={secondary + " h-11"} onClick={() => setMode(null)}>
+      Cancel
+    </button>
+  );
+  const badge = (on: boolean, label: string, Icon: typeof ShieldCheck) =>
+    on ? (
+      <span className="inline-flex h-6 items-center gap-1.5 rounded-full bg-ok-soft px-2.5 text-[0.72rem] font-bold text-ok dark:bg-ok-soft/20">
+        <Icon className="size-3" aria-hidden /> {label}
+      </span>
+    ) : null;
+  return (
+    <Panel id="sec-mfa" title="Two-step verification" description="Required for every staff account: an authenticator app, a 5-digit PIN, or both." icon={ShieldCheck}>
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-          <span className="inline-flex h-6 items-center gap-1.5 rounded-full bg-ok-soft px-2.5 text-[0.72rem] font-bold text-ok dark:bg-ok-soft/20">
-            <ShieldCheck className="size-3" aria-hidden /> Authenticator app on
-          </span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+          {badge(methods.authenticator, "Authenticator app on", Smartphone)}
+          {badge(methods.pin, "PIN on", KeyRound)}
           <span className={cn("text-muted-foreground", remaining <= 3 && "font-semibold text-soon")}>{remaining} of 10 recovery codes left</span>
         </div>
-        {state.done && Array.isArray(state.data?.codes) ? (
-          <RecoveryCodes codes={state.data.codes as string[]} />
-        ) : open ? (
-          <form action={action} noValidate className="max-w-md space-y-4 rounded-xl bg-muted/40 p-4">
+        {done && mode === null ? (
+          <p role="status" className="rounded-xl bg-ok-soft px-3.5 py-2.5 text-sm font-medium text-ok dark:bg-ok-soft/20">
+            {done}
+          </p>
+        ) : null}
+        {codesState.done && Array.isArray(codesState.data?.codes) ? (
+          <RecoveryCodes codes={codesState.data.codes as string[]} />
+        ) : mode === "codes" ? (
+          <form action={codesAction} noValidate className="max-w-md space-y-4 rounded-xl bg-muted/40 p-4">
             <p className="text-sm font-semibold">Confirm it&apos;s you to create new recovery codes</p>
             <p className="text-xs text-muted-foreground">Your old codes stop working immediately.</p>
-            <FormAlert state={{ error: state.error }} />
-            <AuthField id="password" label="Password" error={state.fieldErrors?.password}>
-              <PasswordInput {...fieldAria("password", state.fieldErrors?.password)} autoComplete="current-password" required />
-            </AuthField>
-            <AuthField id="code" label="Authenticator code" error={state.fieldErrors?.code}>
-              <AuthInput {...fieldAria("code", state.fieldErrors?.code)} inputMode="numeric" autoComplete="one-time-code" maxLength={7} required className="font-mono tracking-[0.3em]" />
-            </AuthField>
+            <FormAlert state={{ error: codesState.error }} />
+            <ConfirmFields errors={codesState.fieldErrors} methods={methods} />
             <div className="flex gap-2">
               <SubmitButton pendingLabel="Checking…" className="w-auto">
                 Create new codes
               </SubmitButton>
-              <button type="button" className={secondary + " h-11"} onClick={() => setOpen(false)}>
-                Cancel
-              </button>
+              {cancel}
+            </div>
+          </form>
+        ) : mode === "pin" && !(pinState.done && pinState.message) ? (
+          <form action={pinAction} noValidate className="max-w-md space-y-4 rounded-xl bg-muted/40 p-4">
+            <p className="text-sm font-semibold">{methods.pin ? "Change your PIN" : "Set a 5-digit PIN"}</p>
+            <p className="text-xs text-muted-foreground">You can then sign in and confirm sensitive actions with the PIN{methods.authenticator ? " or your authenticator app" : ""}.</p>
+            <FormAlert state={{ error: pinState.error }} />
+            <ConfirmFields errors={pinState.fieldErrors} methods={methods} />
+            <PinFields errors={pinState.fieldErrors} />
+            <div className="flex gap-2">
+              <SubmitButton pendingLabel="Saving…" className="w-auto">
+                Save PIN
+              </SubmitButton>
+              {cancel}
+            </div>
+          </form>
+        ) : (mode === "remove-pin" || mode === "remove-app") && !(removeState.done && removeState.message) ? (
+          <form action={removeAction} noValidate className="max-w-md space-y-4 rounded-xl bg-muted/40 p-4">
+            <input type="hidden" name="method" value={mode === "remove-pin" ? "pin" : "authenticator"} />
+            <p className="text-sm font-semibold">{mode === "remove-pin" ? "Remove your PIN" : "Remove your authenticator app"}</p>
+            <p className="text-xs text-muted-foreground">You&apos;ll use your {mode === "remove-pin" ? "authenticator app" : "PIN"} from now on.</p>
+            <FormAlert state={{ error: removeState.error }} />
+            <ConfirmFields errors={removeState.fieldErrors} methods={methods} />
+            <div className="flex gap-2">
+              <SubmitButton pendingLabel="Removing…" className="w-auto">
+                Remove
+              </SubmitButton>
+              {cancel}
             </div>
           </form>
         ) : (
-          <button type="button" className={secondary} onClick={() => setOpen(true)}>
-            Generate new recovery codes
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={secondary} onClick={() => setMode("pin")}>
+              <KeyRound className="size-3.5" aria-hidden /> {methods.pin ? "Change PIN" : "Use a 5-digit PIN"}
+            </button>
+            {methods.authenticator ? null : (
+              <a href="/admin/mfa/setup?add=authenticator" className={secondary}>
+                <Smartphone className="size-3.5" aria-hidden /> Add an authenticator app
+              </a>
+            )}
+            {both ? (
+              <>
+                <button type="button" className={secondary} onClick={() => setMode("remove-pin")}>
+                  Remove PIN
+                </button>
+                <button type="button" className={secondary} onClick={() => setMode("remove-app")}>
+                  Remove authenticator app
+                </button>
+              </>
+            ) : null}
+            <button type="button" className={secondary} onClick={() => setMode("codes")}>
+              Generate new recovery codes
+            </button>
+          </div>
         )}
       </div>
     </Panel>

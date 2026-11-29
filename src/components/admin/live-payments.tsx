@@ -287,29 +287,64 @@ export function LivePayments() {
 }
 
 function MethodsCard({ methods }: { methods: MethodReadiness[] | null }) {
+  // Wallet counts for the crypto row (the five receiving wallets).
+  const wallets = useJson<{ switchedOn: boolean; options: { id: string; asset: string; enabled: boolean; live: boolean }[] }>("/api/admin/payments/crypto/options");
+  const w = wallets.data;
+  const live = w?.options.filter((o) => o.live).length ?? 0;
   return (
     <Card className="p-5 sm:p-6">
       <h2 className="font-heading text-base font-bold">Payment methods</h2>
-      <p className="mt-0.5 text-sm text-muted-foreground">What customers can use and how each is verified.</p>
+      <p className="mt-0.5 text-sm text-muted-foreground">What customers can pay with right now.</p>
       {!methods ? (
         <div className="mt-4 h-40 animate-pulse rounded-xl bg-muted motion-reduce:animate-none" />
       ) : (
         <ul className="mt-4 divide-y rounded-xl border">
-          {methods.map((m) => (
-            <li key={m.id} className="flex flex-col gap-1.5 px-4 py-3 sm:flex-row sm:items-start sm:gap-4">
-              <div className="flex shrink-0 items-center gap-2 sm:w-48">
-                {m.acceptingRequests ? <CircleCheck className="size-4 text-ok" aria-hidden /> : <CircleDashed className="size-4 text-muted-foreground" aria-hidden />}
-                <span className="text-sm font-semibold">{m.name}</span>
-              </div>
-              <div className="min-w-0 flex-1 text-xs text-muted-foreground">
-                <p>
-                  <span className={cn("font-semibold", m.acceptingRequests ? "text-ok" : "text-foreground")}>{m.configured ? "Configured" : "Not configured"}</span> · {m.verification.available ? "verification available" : "no verification method"} · USD
-                  {m.limits ? ` · ${cents(m.limits.minCents)}–${cents(m.limits.maxCents)}` : ""}
-                </p>
-                <p className="mt-0.5">{m.blockers[0] ?? m.verification.description}</p>
-              </div>
-            </li>
-          ))}
+          {methods.map((m) => {
+            const crypto = m.id === "crypto";
+            const on = crypto ? m.acceptingRequests && live > 0 : m.acceptingRequests;
+            return (
+              <li key={m.id} className="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:gap-4">
+                <div className="flex min-w-0 flex-1 items-start gap-3">
+                  <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg", on ? "bg-ok-soft text-ok" : "bg-muted text-muted-foreground")} aria-hidden>
+                    {crypto ? <Bitcoin className="size-4" /> : m.id === "bank" ? <Landmark className="size-4" /> : <Wallet className="size-4" />}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                      {m.name}
+                      <span className={cn("inline-flex h-5 items-center gap-1 rounded-full px-2 text-[0.68rem] font-bold", on ? "bg-ok-soft text-ok" : "bg-muted text-muted-foreground")}>
+                        {on ? <CircleCheck className="size-3" aria-hidden /> : <CircleDashed className="size-3" aria-hidden />}
+                        {on ? "On" : "Off"}
+                      </span>
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      {crypto
+                        ? !m.acceptingRequests
+                          ? (m.blockers[0] ?? "Switched off.")
+                          : w
+                            ? live
+                              ? `${live} of ${w.options.length} wallets live: ${w.options.filter((o) => o.live).map((o) => o.asset).join(", ")}. Each payment is checked by two staff members.`
+                              : "Switched on, but no wallet is turned on yet, so customers can't pay."
+                            : "Checking wallets…"
+                        : on
+                          ? m.verification.description
+                          : "Kept off. Crypto is the only payment method in use."}
+                    </p>
+                  </div>
+                </div>
+                {crypto && m.acceptingRequests ? (
+                  <Link
+                    href="/admin/payments/crypto?tab=wallets"
+                    className={cn(
+                      "inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-4 text-sm font-semibold",
+                      w && live < w.options.length ? "bg-primary text-primary-foreground hover:bg-primary/90" : "border hover:bg-muted",
+                    )}
+                  >
+                    {w && live < w.options.length ? "Turn on wallets" : "Manage wallets"}
+                  </Link>
+                ) : null}
+              </li>
+            );
+          })}
         </ul>
       )}
     </Card>
