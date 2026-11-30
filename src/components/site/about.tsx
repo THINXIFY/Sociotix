@@ -609,7 +609,7 @@ export function aboutFaq(liveSocial: string[]) {
     },
     {
       q: "What services does Sociotix offer?",
-      a: `A catalog of ${CATALOG_TOTALS.services} social media services across ${CATALOG_TOTALS.platforms} platforms, including followers, likes, views, ads, promotion and SEO. You can browse, search and compare them today. Ordering opens service by service once pricing, fulfilment and compliance are verified.`,
+      a: `A catalog of ${CATALOG_TOTALS.services} social media services across ${CATALOG_TOTALS.platforms} platforms, including followers, likes, views, ads, promotion and SEO. You can compare them, order in minutes and track every order from your dashboard.`,
     },
     {
       q: "How does Sociotix help businesses grow on social media?",

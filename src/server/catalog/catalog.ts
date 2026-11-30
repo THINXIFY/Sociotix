@@ -6,7 +6,7 @@ import { CATEGORY_FIELDS, CATEGORY_META, type ServiceCategory } from "@/lib/cata
 import { minimumChargeableQuantity } from "@/lib/money";
 import { audit } from "../audit";
 import type { Db, Executor } from "../db/client";
-import { launchEvents, platforms, serviceEligibility, servicePriceVersions, services } from "../db/schema";
+import { launchEvents, platformSettings, platforms, serviceEligibility, servicePriceVersions, services } from "../db/schema";
 import { PRICING_MODEL, SERVICE_CATEGORY } from "../db/schema/enums";
 import { AppError, errors } from "../errors";
 
@@ -150,7 +150,10 @@ export async function publishedPrices(db: Executor): Promise<Record<string, Publ
   if (!listed.length) return {};
   const ids = listed.map((r) => r.id);
   const [versions, purchasable] = await Promise.all([latestVersions(db, ids), db.execute<{ service_id: string }>(sql`select service_id from purchasable_services`)]);
-  const open = new Set(purchasable.rows.map((r) => r.service_id));
+  // Orderable only while checkout is open, so the public site never shows "Ready to order" for a closed shop.
+  const [flag] = await db.select({ value: platformSettings.value }).from(platformSettings).where(eq(platformSettings.key, "commerce.checkout_enabled")).limit(1).catch(() => []);
+  const checkoutOpen = flag?.value === true;
+  const open = new Set(checkoutOpen ? purchasable.rows.map((r) => r.service_id) : []);
   const out: Record<string, PublishedPrice> = {};
   for (const [id, v] of versions) out[id] = { amount: fromMicros(Number(v.price_micros)), micros: Number(v.price_micros), currency: "USD", unit: UNIT[v.pricing_model as PricingModel], min: v.min_qty, max: v.max_qty, orderable: open.has(id) };
   return out;

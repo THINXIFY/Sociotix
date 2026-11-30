@@ -30,6 +30,8 @@ export function loadPublishedPrices() {
         const p = prices[s.id];
         if (!p) continue;
         s.price = { amount: p.amount, micros: p.micros ?? usdToMicros(p.amount), currency: p.currency, unit: p.unit };
+        // The server decides: active and checkout open means it can be ordered now.
+        s.status = p.orderable ? "active" : "preview";
         if (p.min && p.max) s.limits = { min: p.min, max: p.max };
       }
       version++;

@@ -19,7 +19,7 @@ export function FinalCta() {
               Everything Your Social Presence Needs. <span className="text-lime">In One Place.</span>
             </h2>
             <p className="mt-5 max-w-lg leading-relaxed text-white/65 sm:text-lg">
-              Browse every platform, compare services with clear details, and know exactly how your order works.
+              Pick a service, add your link and order in minutes. Our team reviews and delivers every order, and you track it live.
             </p>
           </div>
 
@@ -37,17 +37,17 @@ export function FinalCta() {
             </p>
             <div className="mt-6 flex flex-col gap-3 sm:flex-row lg:flex-col xl:flex-row">
               <a
-                href="#services"
+                href="/dashboard/new-order"
                 className="btn-shine group inline-flex h-12 items-center justify-center gap-2 rounded-full bg-lime px-7 font-semibold text-graphite shadow-[0_12px_40px_-12px_rgb(200_255_82/0.6)] transition-transform hover:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-lime/50 focus-visible:outline-none"
               >
-                Explore Services
+                Order Now
                 <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
               </a>
               <a
-                href="#how-it-works"
+                href="#services"
                 className="inline-flex h-12 items-center justify-center rounded-full px-6 font-semibold text-white/85 ring-1 ring-white/20 transition-colors hover:bg-white/10 hover:text-white"
               >
-                How It Works
+                Explore Services
               </a>
             </div>
           </div>

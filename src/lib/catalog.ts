@@ -165,14 +165,14 @@ export const STATUS_META: Record<ServiceStatus, { label: string; note: string; r
   },
   preview: {
     label: "Preview",
-    note: "Ordering opens once pricing, fulfilment and compliance for this service are verified.",
+    note: "This service isn't available to order right now.",
     rank: 1,
   },
 };
 
 const METRIC_DELIVERY = [
   "Delivery method and sources shown before you order",
-  "Ordering opens once pricing and fulfilment are verified",
+  "Reviewed by our team before work starts",
   "Results, retention and timing are not guaranteed",
 ];
 
@@ -182,7 +182,7 @@ export const CATEGORY_DELIVERY: Record<ServiceCategory, string[]> = {
   views: METRIC_DELIVERY,
   comments: [
     "Comment guidelines agreed with you before delivery",
-    "Ordering opens once pricing and fulfilment are verified",
+    "Reviewed by our team before work starts",
     "Results and timing are not guaranteed",
   ],
   advertising: [

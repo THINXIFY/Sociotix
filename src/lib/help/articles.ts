@@ -115,7 +115,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     answer: "Choose a service, enter what it needs (such as your profile or post link and a quantity within its limits), review the price and confirm. Orders are paid from your wallet balance.",
     steps: ["Open New order in your dashboard and pick a service.", "Fill in the details the service asks for.", "Review the total and confirm. The amount is taken from your wallet."],
     body: [
-      "A service can be ordered only after its pricing, supplier, fulfilment, payment, legal and technical checks are complete. While ordering isn't open, you can browse the catalog but can't place orders; the New order page shows the current state.",
+      "A service can be ordered only after its pricing, supplier, fulfilment, payment, legal and technical checks are complete. Services that can be ordered show their price; pick one, add your details and pay from your balance.",
       "Every order is reviewed by our team before work starts.",
     ],
     related: ["order-statuses", "cancel-an-order", "wallet-and-adding-funds"],

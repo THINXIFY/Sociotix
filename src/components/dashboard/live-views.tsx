@@ -113,7 +113,7 @@ export function LiveOverview() {
               What would you like to grow today?
             </h1>
             <p className="mt-1.5 max-w-xl text-[0.9rem] text-muted-foreground">
-              Checkout opens once services pass every review. Nothing is charged until then, and you can already explore every service.
+              Pick a service, add your link and order in minutes. Our team reviews every order and you can follow its progress here.
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-2">
               <Link href={ROUTES["new-order"]} className={cn(dashButton.primary, "h-11 px-5 text-[0.95rem]")}>
@@ -164,7 +164,7 @@ export function LiveOverview() {
                 )
               }
             >
-              {orderCount ? "Each order shows its status and recorded activity." : "Ordering isn't open yet. You can already browse every service we plan to offer."}
+              {orderCount ? "Each order shows its status and recorded activity." : "No orders yet. Place your first order from New Order."}
             </EmptyState>
           </Panel>
 

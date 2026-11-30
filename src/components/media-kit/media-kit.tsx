@@ -375,7 +375,7 @@ function InMotion() {
 /* -------------------------------------------------------------------------- */
 
 const ECOSYSTEM = [
-  { name: "Social media services marketplace", status: `Browse ${CATALOG_TOTALS.services} services across ${CATALOG_TOTALS.platforms} platforms now; ordering opens service by service`, live: true },
+  { name: "Social media services marketplace", status: `Order from ${CATALOG_TOTALS.services} services across ${CATALOG_TOTALS.platforms} platforms`, live: true },
   { name: "AI marketing tools", status: "Coming soon; nothing is generated today", live: false },
   { name: "Social media management", status: "Workspace, drafts and calendar available; account connections switch on per platform", live: true },
   { name: "Marketing automation", status: "Planning routines available; AI-assisted drafts coming soon", live: true },

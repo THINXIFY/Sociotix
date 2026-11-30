@@ -107,29 +107,29 @@ export function Hero() {
             variants={text}
             className="mt-6 max-w-xl text-base leading-relaxed text-pretty text-muted-foreground sm:mt-7 sm:text-lg"
           >
-            Find the right social media service on every major platform, see exactly what each one includes,
-            and track every order from one clear dashboard.
+            Order social media services for every major platform in minutes. See exactly what each one includes,
+            pay from your balance, and track every order from one clear dashboard.
           </motion.p>
 
           <motion.div variants={item} className="mt-7 grid grid-cols-1 gap-3 min-[400px]:grid-cols-2 sm:mt-9 sm:flex">
             <a
-              href="#services"
+              href="/dashboard/new-order"
               className={cn(
                 buttonVariants(),
                 "btn-shine group h-12 rounded-full px-4 text-[0.95rem] sm:px-6 shadow-[0_10px_30px_-10px_rgb(112_71_235/0.7)] transition-[transform,box-shadow] hover:-translate-y-0.5 hover:shadow-[0_16px_40px_-12px_rgb(112_71_235/0.8)]",
               )}
             >
-              Explore Services
+              Order Now
               <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
             </a>
             <a
-              href="#how-it-works"
+              href="#services"
               className={cn(
                 buttonVariants({ variant: "outline" }),
                 "h-12 rounded-full bg-card/80 px-4 text-[0.95rem] backdrop-blur hover:-translate-y-0.5 sm:px-6",
               )}
             >
-              How It Works
+              Explore Services
             </a>
           </motion.div>
 
@@ -417,19 +417,19 @@ function OrderPreview() {
                 <span className="flex items-center gap-1.5 text-white/60">
                   <CircleDollarSign className="size-3.5" aria-hidden /> Price
                 </span>
-                <span className="font-semibold">Set on activation</span>
+                <span className="font-semibold">Shown before you pay</span>
               </div>
               <div className="mt-3 flex items-center justify-between gap-3">
                 <span className="flex min-w-0 items-center gap-1.5 text-[0.7rem] text-white/60">
                   <PlatformIcon icon={platform.icon} className="size-3.5 shrink-0 text-white/80" />
-                  <span className="truncate">Checkout opens on activation</span>
+                  <span className="truncate">Pay from your balance</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => explore({ platform: platform.id })}
                   className="btn-shine inline-flex shrink-0 items-center gap-1 rounded-full bg-lime px-3 py-1.5 text-xs font-bold text-graphite transition-transform hover:-translate-y-px"
                 >
-                  View service <ArrowRight className="size-3.5" aria-hidden />
+                  Order now <ArrowRight className="size-3.5" aria-hidden />
                 </button>
               </div>
             </div>
@@ -438,7 +438,7 @@ function OrderPreview() {
 
         {/* Autoplay progress */}
         <div className="flex items-center justify-between gap-3 px-3 pt-2.5 pb-1.5">
-          <span className="text-[0.68rem] font-medium text-muted-foreground">Ordering preview · sample inputs</span>
+          <span className="text-[0.68rem] font-medium text-muted-foreground">How ordering works · sample inputs</span>
           <div className="flex items-center gap-2">
             <div className="flex gap-1" aria-hidden>
               {DEMO.map((d, i) => (

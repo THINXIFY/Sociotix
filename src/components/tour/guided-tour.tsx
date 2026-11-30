@@ -46,7 +46,7 @@ export const TOURS: Record<TourId, Tour> = {
     path: "/dashboard",
     steps: [
       { target: '[data-tour="nav"]', title: "Find your way around", body: "Orders, wallet, support and your account live here. On phones, the main pages sit in the bar at the bottom." },
-      { target: '[data-tour="new-order"]', title: "Start a new order", body: "Choose a platform and a service, then set it up. Ordering isn't open yet, so you can explore everything without being charged." },
+      { target: '[data-tour="new-order"]', title: "Start a new order", body: "Choose a platform and a service, add your link and quantity, then pay from your balance." },
       { target: '[data-tour="wallet"]', title: "Your wallet", body: "Your balance, straight from your account ledger. Adding funds opens together with checkout." },
       { target: '[data-tour="ai"]', title: "Marketing", body: "Write posts, plan them on a calendar, keep launches organised and set up your brand. Open “Start here” for a step-by-step checklist." },
       { target: '[data-tour="notifications"]', title: "Notifications", body: "Order updates, support replies and security alerts show up here." },
@@ -62,7 +62,7 @@ export const TOURS: Record<TourId, Tour> = {
       { target: 'nav[aria-label="Order progress"]', title: "Three quick steps", body: "Choose a service, add your details, then review and pay. You can jump back to any step you've already reached." },
       { target: 'section[aria-labelledby="step-title"]', title: "Choose what you need", body: "Tap a platform, then a service, or search for any service. You can switch platform with one tap." },
       { target: null, title: "Add details and review", body: "Paste your link and pick a quantity; the total updates as you go. Then check everything once on Review." },
-      { target: null, title: "Ordering isn't open yet", body: "Checkout opens once services pass every review. You can set up an order today, and nothing is charged until checkout opens." },
+      { target: null, title: "Paying for an order", body: "Orders are paid from your balance. Add funds with crypto first if you need to; our team reviews every order before work starts." },
     ],
   },
   ai: {

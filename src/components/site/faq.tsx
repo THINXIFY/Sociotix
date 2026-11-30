@@ -14,7 +14,7 @@ const FAQS = [
   {
     id: "availability",
     q: "Which services are available right now?",
-    a: "You can browse, search and filter every service in the catalog — from followers and likes to ads and SEO — and open any of them for a short summary. Ordering isn't open yet: each service becomes orderable once its pricing, fulfilment and compliance are verified, and at that point it shows a price and a Ready to order label.",
+    a: "You can browse, search and filter every service in the catalog — from followers and likes to ads and SEO — and open any of them for a short summary. To order, pick a service, add your link and quantity, and pay from your balance. Our team reviews every order before work starts, and you follow its progress in your dashboard.",
   },
   {
     id: "guarantees",

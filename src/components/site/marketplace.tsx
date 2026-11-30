@@ -15,7 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { PlatformIcon, PlatformTile } from "@/components/brand";
 import { useCatalogFilters, usePreview, type CategoryFilter } from "@/components/providers";
-import { CATEGORY_ICONS, Section, SectionHeading, StatusBadge } from "@/components/site/primitives";
+import { CATEGORY_ICONS, Section, SectionHeading } from "@/components/site/primitives";
 import { cn } from "@/lib/utils";
 import { Select } from "@/components/ui/select";
 import {
@@ -129,7 +129,7 @@ export function Marketplace() {
     preview({
       title: s.name,
       description: `${p.name} · ${CATEGORY_META[s.category].label}. ${s.description} You can set up the order details now; ordering opens once pricing for this service is verified.`,
-      action: { label: "Get Started", href: `/dashboard/new-order?service=${s.id}` },
+      action: { label: s.status === "active" ? "Order now" : "Get Started", href: `/dashboard/new-order?service=${s.id}` },
       service: {
         platformId: s.platformId,
         category: CATEGORY_META[s.category].label,
@@ -555,7 +555,6 @@ function ServiceCard({ service, onOpen }: { service: Service; onOpen: () => void
               <Star className="size-3 fill-current" aria-hidden /> Quick pick
             </span>
           ) : null}
-          {service.status === "active" ? <StatusBadge status="active" /> : null}
         </div>
       </div>
 

@@ -63,8 +63,8 @@ function forInterest(id: InterestId, platforms: string[]): [Recommendation, Reco
       // The Service Finder can start on a platform when exactly one was chosen.
       const href = platforms.length === 1 && PLATFORM_BY_ID[platforms[0]] ? `${FINDER}?goal=audience&platform=${platforms[0]}` : `${FINDER}?goal=audience`;
       return [
-        { id: "finder", title: names ? `Find growth services for ${names}` : "Find the right growth service", why: "Answer a few quick questions and the Service Finder suggests services that fit your goal.", href, cta: "Open Service Finder", status: "available", note: "Browse now · ordering opens soon" },
-        { id: "new-order", title: "See every service in one place", why: "Compare services by platform and type before ordering opens.", href: "/dashboard/new-order", cta: "Browse services", status: "available", note: "Browse now · ordering opens soon" },
+        { id: "finder", title: names ? `Find growth services for ${names}` : "Find the right growth service", why: "Answer a few quick questions and the Service Finder suggests services that fit your goal.", href, cta: "Open Service Finder", status: "available", note: "Order now" },
+        { id: "new-order", title: "See every service in one place", why: "Pick a service, add your link and order in minutes.", href: "/dashboard/new-order", cta: "Place an order", status: "available", note: "Order now" },
       ];
     }
     case "content":
@@ -85,7 +85,7 @@ function forInterest(id: InterestId, platforms: string[]): [Recommendation, Reco
     case "services":
       return [
         { id: "digital", title: "Explore digital products", why: "Templates, planners and toolkits for marketing your brand.", href: "/dashboard/digital-products", cta: "Browse digital products", status: "available", note: "Browse now · purchases open soon" },
-        { id: "finder-services", title: "Match a service to your goal", why: "The Service Finder narrows the catalog down to what fits.", href: FINDER, cta: "Open Service Finder", status: "available", note: "Browse now · ordering opens soon" },
+        { id: "finder-services", title: "Match a service to your goal", why: "The Service Finder narrows the catalog down to what fits.", href: FINDER, cta: "Open Service Finder", status: "available", note: "Order now" },
       ];
   }
 }
