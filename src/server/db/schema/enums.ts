@@ -73,7 +73,7 @@ export const JOURNAL_KIND = [
   "digital_sale",
 ] as const;
 
-export const DEPOSIT_METHOD = ["crypto", "card", "bank", "paypal"] as const;
+export const DEPOSIT_METHOD = ["crypto", "card", "bank", "paypal", "nowpayments"] as const;
 export const DEPOSIT_STATUS = ["created", "awaiting_payment", "settling", "settled", "under_review", "credited", "rejected", "expired", "failed", "cancelled"] as const;
 export const REVIEW_STEP = ["first", "second"] as const;
 export const DEPOSIT_DECISION = ["approve", "reject"] as const;

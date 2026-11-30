@@ -114,6 +114,17 @@ export const envSchema = z
     PAYMENTS_CRYPTO_BSC_RPC_URLS: blank(httpsList.prefault("https://bsc-rpc.publicnode.com,https://bsc-dataseed.bnbchain.org")),
     PAYMENTS_CRYPTO_TRON_API_URLS: blank(httpsList.prefault("https://api.trongrid.io")),
     PAYMENTS_CRYPTO_BTC_API_URLS: blank(httpsList.prefault("https://mempool.space/api,https://blockstream.info/api")),
+    /**
+     * NOWPayments crypto gateway (PAY-NOWPAY-01). Configured when both secrets are set; customers see it only after
+     * staff also switch it on in Payments. The API key creates invoices and confirms payments; the IPN secret
+     * proves a payment notification came from NOWPayments. Server-only, never sent to the browser.
+     */
+    NOWPAYMENTS_API_KEY: z.string().trim().min(8).max(200).optional(),
+    NOWPAYMENTS_IPN_SECRET: z.string().trim().min(8).max(200).optional(),
+    /** true = NOWPayments' sandbox (test money). Refused in production. */
+    NOWPAYMENTS_SANDBOX: bool.default(false),
+    /** Payments up to this many cents are credited automatically once NOWPayments confirms them; larger ones wait for staff. */
+    NOWPAYMENTS_AUTO_CREDIT_MAX_CENTS: z.coerce.number().int().min(0).max(1_000_000).default(50_000),
     /** Local QA only: fixed rates and fixture blockchain lookups (`npm run dev:crypto-preview`). Refused unless APP_ENV=development. */
     PAYMENTS_CRYPTO_PREVIEW_FIXTURES: bool.default(false),
 
@@ -218,6 +229,9 @@ export const envSchema = z
       ctx.addIssue({ code: "custom", path: ["AI_PRICE_OUTPUT_PER_MTOK"], message: "AI_PRICE_INPUT_PER_MTOK and AI_PRICE_OUTPUT_PER_MTOK must be set together" });
     if (e.PAYMENTS_CRYPTO_PREVIEW_FIXTURES && appEnv !== "development")
       ctx.addIssue({ code: "custom", path: ["PAYMENTS_CRYPTO_PREVIEW_FIXTURES"], message: "is for local development previews only" });
+    if (Boolean(e.NOWPAYMENTS_API_KEY) !== Boolean(e.NOWPAYMENTS_IPN_SECRET))
+      ctx.addIssue({ code: "custom", path: ["NOWPAYMENTS_IPN_SECRET"], message: "NOWPAYMENTS_API_KEY and NOWPAYMENTS_IPN_SECRET must be set together" });
+    if (e.NOWPAYMENTS_SANDBOX && appEnv === "production") ctx.addIssue({ code: "custom", path: ["NOWPAYMENTS_SANDBOX"], message: "must be false in production" });
     if (e.PAYMENTS_BANK_ENABLED) {
       for (const k of ["PAYMENTS_BANK_ACCOUNT_NAME", "PAYMENTS_BANK_NAME", "PAYMENTS_BANK_ACCOUNT"] as const)
         if (!e[k]) ctx.addIssue({ code: "custom", path: [k], message: "is required when PAYMENTS_BANK_ENABLED=true" });

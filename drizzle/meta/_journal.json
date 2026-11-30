@@ -232,6 +232,13 @@
       "when": 1796010595524,
       "tag": "0032_owner_address_change",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796060886970,
+      "tag": "0033_nowpayments",
+      "breakpoints": true
     }
   ]
 }

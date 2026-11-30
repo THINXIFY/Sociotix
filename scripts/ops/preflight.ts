@@ -33,6 +33,8 @@ export function launchLockViolations(env: Env, locks: CodeLocks, opts: { commerc
   if (env.PAYMENTS_CRYPTO_ENABLED && commerceLock) out.push("PAYMENTS_CRYPTO_ENABLED must stay false while the commerce lock is on (lift it only as part of the signed-off launch)");
   if (!env.COMMERCE_LOCK && commerceLock) out.push("COMMERCE_LOCK in the env file must stay true while the commerce lock in deploy.conf is on (lift both together at the signed-off launch)");
   if (env.PAYMENTS_CRYPTO_PREVIEW_FIXTURES) out.push("PAYMENTS_CRYPTO_PREVIEW_FIXTURES is for local previews only");
+  if (env.NOWPAYMENTS_API_KEY && commerceLock) out.push("NOWPAYMENTS_API_KEY must stay unset while the commerce lock is on (NOWPayments is a payment method, like crypto)");
+  if (env.NOWPAYMENTS_SANDBOX && env.APP_ENV === "production") out.push("NOWPAYMENTS_SANDBOX must be false in production");
   if (env.AI_PROVIDER !== "none" || env.AI_GENERATION_ENABLED || env.AI_ANONYMOUS_ENABLED) out.push("AI_PROVIDER, AI_GENERATION_ENABLED and AI_ANONYMOUS_ENABLED must stay off (AI is postponed)");
   if (env.SOCIAL_PROVIDERS_ENABLED || env.SOCIAL_PUBLISHING_ENABLED) out.push("SOCIAL_PROVIDERS_ENABLED and SOCIAL_PUBLISHING_ENABLED must stay empty (social integrations are postponed)");
   if (locks.submissions) out.push("provider submissions are switched on in code (SUBMISSIONS_ENABLED)");

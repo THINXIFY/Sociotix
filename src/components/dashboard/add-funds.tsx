@@ -48,6 +48,7 @@ import { CryptoCheckoutDialog, CryptoOptionPicker, OPTION_CHOICE, optionFor, Rec
 import { savePaymentPreview } from "./demo-store";
 import { useLiveAccount } from "./live-account";
 import { DepositStatusBadge, LiveDepositDialog, LiveMethodsProvider, registryId, useLiveMethods, useMethodReadiness } from "./live-deposit";
+import { CheckoutReturnBanner, InstantCryptoCheckout } from "./instant-crypto";
 import { dashButton, DemoTag, enter, Panel, transactionsHref } from "./shared";
 import { BalanceCard, CryptoIcon, MethodMark, NetworkBadge, VisaMark } from "./wallet-ui";
 
@@ -220,6 +221,7 @@ export function AddFunds() {
         {live ? null : <DemoTag className="text-primary">Payments not live yet</DemoTag>}
       </header>
 
+      {live ? <CheckoutReturnBanner /> : null}
       <HowItWorks live={Boolean(live)} />
 
       <div className="mt-4 grid grid-cols-1 gap-4 sm:gap-5 xl:grid-cols-[minmax(0,1fr)_23rem] xl:items-start">
@@ -311,6 +313,12 @@ export function AddFunds() {
               tabIndex={0}
               className="mt-5 rounded-2xl focus-visible:ring-3 focus-visible:ring-primary/20 focus-visible:outline-none"
             >
+              {category === "crypto" && live && methodsState.methods?.some((m) => m.id === "nowpayments" && m.acceptingRequests) ? (
+                <div className="mb-5 space-y-4">
+                  <InstantCryptoCheckout methods={methodsState.methods} amountCents={error ? null : Math.round(amount * 100)} />
+                  <p className="flex items-center gap-3 text-xs font-semibold text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">or send to our wallets yourself</p>
+                </div>
+              ) : null}
               {category === "crypto" && live ? (
                 <LiveCryptoChoice
                   state={cryptoAvail}
@@ -1214,7 +1222,13 @@ function RecentRequests({ live }: { live: boolean }) {
               </span>
               <span className="flex shrink-0 items-center gap-2">
                 <span className="text-sm font-semibold tabular-nums">{usd(d.amountCents / 100)}</span>
-                <DepositStatusBadge status={d.status} />
+                {d.payUrl ? (
+                  <a href={d.payUrl} className="inline-flex h-7 items-center rounded-full bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90">
+                    Pay
+                  </a>
+                ) : (
+                  <DepositStatusBadge status={d.status} />
+                )}
               </span>
             </li>
           ))}

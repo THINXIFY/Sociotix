@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { BadgeCheck, Ban, Check, PencilLine, ChevronDown, CircleAlert, CircleCheck, Clock3, Copy, CreditCard, ExternalLink, KeyRound, Landmark, Lock, Power, RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, TriangleAlert, Wallet, X } from "lucide-react";
+import { BadgeCheck, Ban, Check, PencilLine, Zap, ChevronDown, CircleAlert, CircleCheck, Clock3, Copy, CreditCard, ExternalLink, KeyRound, Landmark, Lock, Power, RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, TriangleAlert, Wallet, X } from "lucide-react";
 import { CryptoNetworkBadge, CryptoStageBadge } from "@/components/dashboard/crypto-checkout";
 import { Pagination } from "@/components/dashboard/shared";
 import { CryptoIcon } from "@/components/dashboard/wallet-ui";
@@ -213,7 +213,7 @@ export function PaymentsWorkspace({ ledger }: { ledger: React.ReactNode }) {
     { label: "Approved", value: c ? String(c.approved) : null, note: totals.data ? `${cents(totals.data.approvedCents ?? 0)} credited` : "", tone: "ok", onClick: () => go("crypto", "approved") },
     { label: "Rejected", value: c ? String(c.rejected) : null, note: "Nothing credited", onClick: () => go("crypto", "rejected") },
     { label: "Held funds", value: held.data ? String(held.data.open.count) : null, note: held.data ? `${cents(held.data.open.usdCents)} to return or credit` : "", tone: held.data?.open.count ? "attention" : undefined, onClick: () => go("held") },
-    { label: "Payment methods ON", value: options.data ? `${live} of ${options.data.options.length + 3}` : null, note: options.data?.switchedOn ? "Crypto networks; bank, card, PayPal off" : "Crypto is switched off on the server", tone: options.data && (!options.data.switchedOn || !live) ? "attention" : "ok", onClick: () => go("wallets") },
+    { label: "Crypto wallets ON", value: options.data ? `${live} of ${options.data.options.length}` : null, note: options.data?.switchedOn ? "Manual crypto networks" : "Crypto is switched off on the server", tone: options.data && (!options.data.switchedOn || !live) ? "attention" : "ok", onClick: () => go("wallets") },
   ];
 
   return (
@@ -1093,6 +1093,7 @@ function Wallets({ state }: { state: ReturnType<typeof useJson<OptionsState>> })
             <WalletCard key={`${o.id}-${o.address}-${o.enabled}-${Boolean(o.confirmed)}-${Boolean(o.ownership)}`} o={o} can={can} fullAccess={fullAccess} onSetup={() => setSetup([o.id])} onChanged={update} onNotice={setNotice} />
           ))}
         </ul>
+        <NowPaymentsRow canManage={can.manage} />
         <OtherMethods />
       </Card>
 
@@ -1109,10 +1110,106 @@ function Wallets({ state }: { state: ReturnType<typeof useJson<OptionsState>> })
 const OTHER_ICON: Record<string, typeof Wallet> = { bank: Landmark, card: CreditCard, paypal: Wallet };
 
 /** Bank transfer, cards and PayPal, with their status. They can't be switched on here (no approved processor). */
+type NowPaymentsState = { configured: boolean; enabled: boolean; sandbox: boolean; autoCreditMaxCents: number; ipnUrl: string };
+
+/**
+ * PAY-NOWPAY-01: the NOWPayments gateway as one payment method, with its own ON/OFF switch. It can be switched on
+ * only once both secrets are on the server; Manage shows the notification URL to paste into NOWPayments.
+ */
+function NowPaymentsRow({ canManage }: { canManage: boolean }) {
+  const state = useJson<NowPaymentsState>("/api/admin/payments/nowpayments");
+  const { guard, dialog } = useReauth();
+  const [open, setOpen] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const d = state.data;
+  if (!d) return null;
+  const switchable = canManage && d.configured && !busy;
+
+  const flip = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await guard(async () => {
+        state.set(await api<NowPaymentsState>("/api/admin/payments/nowpayments", { method: "POST", body: JSON.stringify({ enabled: !d.enabled }) }));
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "That didn't work.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <p className="border-y bg-muted/40 px-4 py-2 text-[0.68rem] font-bold tracking-wider text-muted-foreground uppercase sm:px-5">Crypto gateway · automatic, credited when confirmed</p>
+      <div className={cn("px-4 py-3.5 sm:px-5", open && "bg-muted/20")}>
+        <div className="flex items-center gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-primary/10 text-primary" aria-hidden>
+            <Zap className="size-5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="flex flex-wrap items-center gap-2 font-heading text-[0.98rem] font-bold">
+              NOWPayments
+              {d.sandbox ? <span className="rounded-full bg-soon-soft px-2 py-0.5 text-[0.65rem] font-bold text-soon uppercase">Sandbox</span> : null}
+            </p>
+            <p className="truncate text-xs text-muted-foreground">
+              {!d.configured ? "Not connected: add the API key and IPN secret on the server." : d.enabled ? "Customers can pay instantly with USDT, BTC, ETH, BNB and more." : "Connected. Switch it on to offer instant crypto checkout."}
+            </p>
+          </div>
+          <span className={cn("hidden shrink-0 rounded-full px-2.5 py-1 text-xs font-bold sm:inline", d.enabled ? "bg-ok-soft text-ok" : "bg-muted text-muted-foreground")}>{d.enabled ? "ON · live" : d.configured ? "OFF" : "Not connected"}</span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={d.enabled}
+            aria-label={`NOWPayments: ${d.enabled ? "turn off" : "turn on"}`}
+            title={!d.configured ? "Add the keys on the server first" : canManage ? (d.enabled ? "Turn off" : "Turn on") : "Your role can't change this"}
+            disabled={!switchable}
+            onClick={flip}
+            className={cn("relative h-7 w-12 shrink-0 rounded-full transition-colors focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50", d.enabled ? "bg-ok" : "bg-muted-foreground/30")}
+          >
+            <span className={cn("absolute top-1 left-1 size-5 rounded-full bg-white shadow transition-transform motion-reduce:transition-none", d.enabled && "translate-x-5")} />
+          </button>
+          <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-semibold hover:bg-muted focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none">
+            <span className="hidden sm:inline">Manage</span>
+            <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} aria-hidden />
+            <span className="sr-only sm:hidden">Manage NOWPayments</span>
+          </button>
+        </div>
+        {error ? (
+          <p role="alert" className="mt-3 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm">
+            {error}
+          </p>
+        ) : null}
+        {open ? (
+          <div className="mt-3 space-y-3 rounded-2xl border bg-card p-3.5 text-sm sm:p-4">
+            <div className="rounded-xl border bg-muted/25 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-muted-foreground">IPN callback URL (paste into NOWPayments → Settings → Payments)</p>
+                <CopyButton value={d.ipnUrl} />
+              </div>
+              <p className="mt-1.5 font-mono text-[0.8rem] break-all">{d.ipnUrl}</p>
+            </div>
+            <ul className="space-y-1.5 text-xs text-muted-foreground">
+              <li>Payments up to {cents(d.autoCreditMaxCents)} are added to the customer&apos;s balance automatically once NOWPayments confirms them. Larger, partial and late payments wait in Deposits &amp; reconciliation for a staff decision.</li>
+              <li>Every payment is re-checked with the NOWPayments API before anything is credited, and each is credited only once.</li>
+              <li>Set your payout wallets, accepted coins and &ldquo;fee paid by customer&rdquo; in your NOWPayments dashboard.</li>
+            </ul>
+            <a href="https://account.nowpayments.io/dashboard" target="_blank" rel="noopener noreferrer" className={cn(outlineBtn, "h-9")}>
+              Open NOWPayments dashboard <ExternalLink className="size-3.5" aria-hidden />
+            </a>
+          </div>
+        ) : null}
+      </div>
+      {dialog}
+    </>
+  );
+}
+
 function OtherMethods() {
   const methods = useJson<{ methods: { id: string; name: string; acceptingRequests: boolean; blockers: string[] }[] }>("/api/admin/payments/summary");
   if (!methods.data) return null;
-  const others = methods.data.methods.filter((m) => m.id !== "crypto");
+  const others = methods.data.methods.filter((m) => m.id !== "crypto" && m.id !== "nowpayments");
   return (
     <>
       <p className="border-y bg-muted/40 px-4 py-2 text-[0.68rem] font-bold tracking-wider text-muted-foreground uppercase sm:px-5">Other methods · kept off until a payment processor is approved</p>

@@ -1,6 +1,8 @@
 import "server-only";
 import { type BankInstructions, DEPOSIT_LIMITS_CENTS, type DepositMethodId, type MethodReadiness } from "@/lib/deposits";
+import type { Executor } from "../db/client";
 import { type Env, getEnv } from "../env";
+import { nowpaymentsConfigured, nowpaymentsSwitchedOn } from "./nowpayments";
 
 /**
  * The server-side payment-method registry: the single source of truth for
@@ -25,6 +27,7 @@ export const PROCESSOR: Record<DepositMethodId, string> = {
   crypto: "crypto_processor",
   card: "card_processor",
   paypal: "paypal",
+  nowpayments: "nowpayments",
 };
 
 /** Bank requests stay open a week: transfers can take several business days. */
@@ -92,9 +95,37 @@ export function methodReadiness(env: Env | null = safeEnv()): MethodReadiness[] 
       expiresInHours: env?.PAYMENTS_CRYPTO_SUBMIT_HOURS ?? null,
       blockers: crypto ? [] : ["Crypto payments aren't switched on yet, so they can't be accepted."],
     },
+    {
+      // PAY-NOWPAY-01: automatic crypto checkout. Configured by env; customers see it once staff switch it on too
+      // (methodReadinessLive applies that switch).
+      id: "nowpayments",
+      name: "Crypto (NOWPayments)",
+      category: "crypto",
+      configured: nowpaymentsConfigured(env),
+      acceptingRequests: nowpaymentsConfigured(env),
+      verification: {
+        kind: "processor_webhook",
+        available: nowpaymentsConfigured(env),
+        description: "NOWPayments confirms the payment; Sociotix re-checks it with the NOWPayments API before crediting. Large, partial or late payments wait for a staff member.",
+      },
+      currencies: ["USD"],
+      networks: nowpaymentsConfigured(env) ? ["USDT", "BTC", "ETH", "BNB", "and more"] : [],
+      requiredCustomerInfo: ["Pay on the NOWPayments checkout page before it expires.", "Send the exact amount shown there, on the network shown."],
+      limits,
+      expiresInHours: 24,
+      blockers: nowpaymentsConfigured(env) ? [] : ["NOWPayments isn't connected yet: add its API key and IPN secret to the server settings."],
+    },
     unavailable("card", "Visa / Mastercard", "card", "Card payments need an approved card processor."),
     unavailable("paypal", "PayPal", "other", "PayPal payments need an approved PayPal business integration."),
   ];
+}
+
+/** The registry with the staff switches applied (NOWPayments is offered only when switched on). */
+export async function methodReadinessLive(db: Executor, env: Env | null = safeEnv()): Promise<MethodReadiness[]> {
+  const on = await nowpaymentsSwitchedOn(db).catch(() => false);
+  return methodReadiness(env).map((m) =>
+    m.id === "nowpayments" && m.configured && !on ? { ...m, acceptingRequests: false, blockers: ["NOWPayments is switched off in Payments."] } : m,
+  );
 }
 
 export function readinessOf(id: DepositMethodId, env?: Env | null) {

@@ -51,10 +51,10 @@ describe("migrations", () => {
   it("applies cleanly and is idempotent", async () => {
     await runMigrations(url);
     const first = await inspect();
-    expect(first.tables).toBe(95);
+    expect(first.tables).toBe(96);
     expect(first.triggers).toBeGreaterThanOrEqual(25);
     expect(first.views).toBe(1);
-    expect(first.applied).toBe(33);
+    expect(first.applied).toBe(34);
     await runMigrations(url);
     expect(await inspect()).toEqual(first);
   });
@@ -62,6 +62,9 @@ describe("migrations", () => {
   it("rolls back in reverse order and re-applies", async () => {
     const full = await inspect();
     let latest = full;
+    await runFile("drizzle/rollback/0033_nowpayments.down.sql");
+    expect(await inspect()).toEqual({ ...latest, tables: latest.tables - 1, applied: 33 }); // nowpayments_invoices and two checks
+    latest = { ...latest, tables: latest.tables - 1 };
     await runFile("drizzle/rollback/0032_owner_address_change.down.sql");
     expect(await inspect()).toEqual({ ...latest, applied: 32 }); // a constraint and a trigger function only
     await runFile("drizzle/rollback/0031_staff_pin.down.sql");

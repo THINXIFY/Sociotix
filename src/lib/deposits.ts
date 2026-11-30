@@ -3,7 +3,8 @@
  * (Phase 5D). Amounts are integer USD cents. Nothing here is illustrative.
  */
 
-export type DepositMethodId = "bank" | "crypto" | "card" | "paypal";
+/** "nowpayments" (PAY-NOWPAY-01): automatic crypto checkout through the NOWPayments gateway. */
+export type DepositMethodId = "bank" | "crypto" | "card" | "paypal" | "nowpayments";
 
 export type DepositStatus =
   | "created"
@@ -76,6 +77,8 @@ export interface CustomerDeposit {
   creditedAt: string | null;
   /** Present only while the customer still needs to pay (bank transfer). */
   instructions: BankInstructions | null;
+  /** NOWPayments: the hosted checkout page, while the customer still needs to pay. */
+  payUrl?: string | null;
 }
 
 export const DEPOSIT_LIMITS_CENTS = { min: 1_000, max: 500_000 };

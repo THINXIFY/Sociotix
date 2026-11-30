@@ -369,7 +369,7 @@ describe("staff routes", () => {
     expect(body.summary.walletLiabilitiesCents).toBeGreaterThan(0);
     expect(body.summary.deposits.pending.cents).toBeGreaterThan(0);
     expect(body.summary.revenueCents).toBe(0);
-    expect(body.methods.map((m) => m.id)).toEqual(["bank", "crypto", "card", "paypal"]);
+    expect(body.methods.map((m) => m.id)).toEqual(["bank", "crypto", "nowpayments", "card", "paypal"]);
     expect(body.can).toMatchObject({ approveDeposits: true, adjustWallets: true });
   });
 });

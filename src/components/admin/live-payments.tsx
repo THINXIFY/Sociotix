@@ -68,6 +68,8 @@ interface Detail {
   verification: MethodReadiness["verification"];
   blockers: string[];
   next: { id: "record_receipt" | "verify_and_credit" | "wait_for_customer" | "none"; label: string; explain: string };
+  /** NOWPayments deposits: what the gateway confirmed. */
+  gateway?: { invoiceId: string; paymentId: string | null; status: string | null; payCurrency: string | null; payAmount: string | null; actuallyPaid: string | null; lastEventAt: string | null } | null;
 }
 
 function useJson<T>(url: string | null) {
@@ -211,6 +213,7 @@ export function LivePayments({ embedded = false }: { embedded?: boolean }) {
               <option value="crypto">Crypto</option>
               <option value="card">Card</option>
               <option value="paypal">PayPal</option>
+              <option value="nowpayments">NOWPayments</option>
             </SelectInput>
             <SelectInput aria-label="Sort" value={sort} onChange={(e) => (setSort(e.target.value), setPage(1))} className="h-10 lg:w-36">
               <option value="newest">Newest first</option>
@@ -248,7 +251,7 @@ export function LivePayments({ embedded = false }: { embedded?: boolean }) {
                     <span className="order-3 min-w-0 lg:order-none">
                       <span className="block truncate text-sm font-semibold">{r.customer.name}</span>
                       <span className="block truncate text-xs text-muted-foreground">
-                        {r.customer.email} · {r.method === "bank" ? "Bank transfer" : r.method}
+                        {r.customer.email} · {r.method === "bank" ? "Bank transfer" : r.method === "nowpayments" ? "NOWPayments" : r.method}
                       </span>
                     </span>
                     <span className="text-end font-heading font-bold tabular-nums lg:order-none">{cents(r.amountCents)}</span>
@@ -529,10 +532,10 @@ function DepositSheet({ reference, can, onClose, onChanged }: { reference: strin
                     ) : null}
                     {d.next.id === "verify_and_credit" && !d.reviews.some((r) => r.step === "first" && r.mine) ? (
                       <button type="button" disabled={busy} onClick={() => act("verify", {}, `Verified. ${cents(d.amountCents)} was credited to the customer's wallet.`)} className="inline-flex h-10 items-center gap-2 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-60">
-                        <BadgeCheck className="size-4" aria-hidden /> {busy ? "Crediting…" : `Verify and credit ${cents(d.amountCents)}`}
+                        <BadgeCheck className="size-4" aria-hidden /> {busy ? "Crediting…" : `${d.method === "nowpayments" ? "Approve and credit" : "Verify and credit"} ${cents(d.amountCents)}`}
                       </button>
                     ) : null}
-                    {(d.status === "awaiting_payment" || d.status === "under_review") && !(d.status === "under_review" && d.reviews.some((r) => r.step === "first" && r.mine)) ? (
+                    {(d.status === "under_review" || (d.status === "awaiting_payment" && d.method !== "nowpayments")) && !(d.status === "under_review" && d.reviews.some((r) => r.step === "first" && r.mine)) ? (
                       <button type="button" onClick={() => setMode("reject")} className="inline-flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-semibold text-destructive hover:bg-destructive/5">
                         <Ban className="size-4" aria-hidden /> Reject
                       </button>
@@ -558,7 +561,14 @@ function DepositSheet({ reference, can, onClose, onChanged }: { reference: strin
                     ["Method", `${d.methodName} · USD`],
                     ["Requested", formatDateTime(d.requestedAt)],
                     ["Expires", d.expiresAt ? formatDateTime(d.expiresAt) : "—"],
-                    ...(d.paymentReference ? [["Bank reference", d.paymentReference]] : []),
+                    ...(d.paymentReference ? [[d.method === "nowpayments" ? "NOWPayments payment" : "Bank reference", d.paymentReference]] : []),
+                    ...(d.gateway
+                      ? [
+                          ["NOWPayments invoice", d.gateway.invoiceId],
+                          ["NOWPayments status", d.gateway.status ?? "Not paid yet"],
+                          ...(d.gateway.payCurrency ? [["Paid with", `${d.gateway.actuallyPaid ?? "0"} of ${d.gateway.payAmount ?? "?"} ${d.gateway.payCurrency}`]] : []),
+                        ]
+                      : []),
                     ...(d.settledAt ? [["Received", formatDateTime(d.settledAt)]] : []),
                     ...(d.statusReason ? [["Reason shown to customer", d.statusReason]] : []),
                   ].map(([k, v]) => (

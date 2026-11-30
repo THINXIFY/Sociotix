@@ -90,6 +90,7 @@ describe("existing customers", () => {
         }
       };
       // Back to the schema before onboarding, add customers (one with saved preferences), then migrate forward.
+      await run("drizzle/rollback/0033_nowpayments.down.sql");
       await run("drizzle/rollback/0032_owner_address_change.down.sql");
       await run("drizzle/rollback/0031_staff_pin.down.sql");
       await run("drizzle/rollback/0030_digital_purchases.down.sql");

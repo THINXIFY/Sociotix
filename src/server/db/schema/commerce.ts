@@ -387,6 +387,8 @@ export const deposits = pgTable(
     check("deposits_settled_check", sql`${t.status} not in ('settled', 'credited') or ${t.settledAt} is not null`),
     /** PAY-CRYPTO-01: a crypto deposit is always tied to one chain's clearing account. */
     check("deposits_crypto_processor_check", sql`${t.method} <> 'crypto' or ${t.processor} in ('crypto_bsc', 'crypto_tron', 'crypto_bitcoin', 'crypto_ethereum')`),
+    /** PAY-NOWPAY-01: a NOWPayments deposit always clears through the NOWPayments clearing account. */
+    check("deposits_nowpayments_processor_check", sql`(${t.method} = 'nowpayments') = (${t.processor} = 'nowpayments')`),
   ],
 );
 
@@ -421,4 +423,35 @@ export const paymentWebhookEvents = pgTable(
     error: text("error"),
   },
   (t) => [uniqueIndex("payment_webhook_events_event_key").on(t.processor, t.eventId)],
+);
+
+/**
+ * PAY-NOWPAY-01: the NOWPayments invoice behind a deposit, and the latest payment state NOWPayments confirmed.
+ * Amounts are kept as the gateway's decimal strings (never floats). The deposit itself carries the USD amount
+ * and is credited only through the normal, idempotent ledger posting.
+ */
+export const nowpaymentsInvoices = pgTable(
+  "nowpayments_invoices",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    depositId: uuid("deposit_id")
+      .notNull()
+      .references(() => deposits.id, { onDelete: "restrict" }),
+    invoiceId: text("invoice_id").notNull(),
+    invoiceUrl: text("invoice_url").notNull(),
+    /** Set once the customer starts paying (NOWPayments creates a payment per attempt). */
+    paymentId: text("payment_id"),
+    paymentStatus: text("payment_status"),
+    payCurrency: text("pay_currency"),
+    payAmount: text("pay_amount"),
+    actuallyPaid: text("actually_paid"),
+    lastEventAt: ts("last_event_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("nowpayments_invoices_deposit_key").on(t.depositId),
+    uniqueIndex("nowpayments_invoices_invoice_key").on(t.invoiceId),
+    check("nowpayments_invoices_url_check", sql`${t.invoiceUrl} ~ '^https://'`),
+  ],
 );

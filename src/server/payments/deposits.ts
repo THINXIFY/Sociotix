@@ -11,6 +11,7 @@ import { AppError, errors, pgErrorOf } from "../errors";
 import { openClearingAccount, openWallet } from "../ledger/accounts";
 import { postJournalEntry } from "../ledger/ledger";
 import { bankInstructions, methodReadiness, PROCESSOR, readinessOf } from "./methods";
+import { approveNowpaymentsDeposit, nowpaymentsDetails, payUrlsFor } from "./nowpayments";
 
 /**
  * Deposit requests and their verification (Phase 5D).
@@ -29,7 +30,7 @@ import { bankInstructions, methodReadiness, PROCESSOR, readinessOf } from "./met
  */
 
 type Client = { ip?: string | null; userAgent?: string | null };
-const METHOD_NAMES: Record<DepositMethodId, string> = { bank: "Bank transfer", crypto: "Cryptocurrency", card: "Card", paypal: "PayPal" };
+const METHOD_NAMES: Record<DepositMethodId, string> = { bank: "Bank transfer", crypto: "Cryptocurrency", card: "Card", paypal: "PayPal", nowpayments: "Crypto (instant checkout)" };
 /** At most this many open requests per customer, so requests can't be used to flood review queues. */
 export const MAX_OPEN_REQUESTS = 5;
 
@@ -57,7 +58,7 @@ export const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{16,100}$/;
 
 type DepositRow = typeof deposits.$inferSelect;
 
-function toCustomer(d: DepositRow, creditedAt: Date | null): CustomerDeposit {
+function toCustomer(d: DepositRow, creditedAt: Date | null, payUrl: string | null = null): CustomerDeposit {
   const method = d.method as DepositMethodId;
   const status = d.status as DepositStatus;
   return {
@@ -73,6 +74,7 @@ function toCustomer(d: DepositRow, creditedAt: Date | null): CustomerDeposit {
     creditedAt: creditedAt?.toISOString() ?? null,
     // Payment details only while the customer still needs to pay.
     instructions: method === "bank" && status === "awaiting_payment" ? bankInstructions(d.publicRef) : null,
+    payUrl: method === "nowpayments" && status === "awaiting_payment" ? payUrl : null,
   };
 }
 
@@ -146,7 +148,8 @@ export async function listOwnDeposits(db: Executor, customerId: string, rawPage 
     .limit(pageSize)
     .offset((page - 1) * pageSize);
   const at = creditedAtOf(rows);
-  return { items: rows.map((r, i) => toCustomer(r.d, at[i])), total: Number(total), page, pageSize, pages: Math.max(1, Math.ceil(Number(total) / pageSize)) };
+  const urls = await payUrlsFor(db, rows.filter((r) => r.d.method === "nowpayments" && r.d.status === "awaiting_payment").map((r) => r.d.id));
+  return { items: rows.map((r, i) => toCustomer(r.d, at[i], urls.get(r.d.id) ?? null)), total: Number(total), page, pageSize, pages: Math.max(1, Math.ceil(Number(total) / pageSize)) };
 }
 
 const REF = /^DEP-[A-Z0-9]{4,20}$/;
@@ -159,7 +162,9 @@ export async function getOwnDeposit(db: Executor, customerId: string, reference:
     .leftJoin(journalEntries, eq(journalEntries.id, deposits.creditedEntryId))
     .where(and(eq(deposits.customerId, customerId), eq(deposits.publicRef, reference)))
     .limit(1);
-  return row ? toCustomer(row.d, row.entryAt) : null;
+  if (!row) return null;
+  const urls = row.d.method === "nowpayments" ? await payUrlsFor(db, [row.d.id]) : new Map<string, string>();
+  return toCustomer(row.d, row.entryAt, urls.get(row.d.id) ?? null);
 }
 
 /** Customers may cancel only while nothing has been received. */
@@ -169,6 +174,8 @@ export async function cancelOwnDeposit(db: Db, actor: { userId: string; customer
     const [row] = await tx.select().from(deposits).where(and(eq(deposits.customerId, actor.customerId), eq(deposits.publicRef, reference))).for("update").limit(1);
     if (!row) throw errors.notFound("That deposit");
     if (row.status === "cancelled") return toCustomer(row, null);
+    // A NOWPayments checkout can still be paid after "cancel", so it simply expires instead.
+    if (row.method === "nowpayments") throw errors.conflict("Crypto checkout requests can't be cancelled. If you don't pay, it expires by itself after 24 hours.");
     if (row.status !== "awaiting_payment" && row.status !== "created") throw errors.conflict(`This request is ${DEPOSIT_STATUS_META[row.status as DepositStatus].label.toLowerCase()} and can't be cancelled.`);
     if (row.method === "crypto") {
       const [cp] = await tx.select({ txid: cryptoPayments.txid }).from(cryptoPayments).where(eq(cryptoPayments.depositId, row.id)).limit(1);
@@ -198,7 +205,7 @@ export async function expireDeposits(db: Executor, now = new Date()) {
 export const staffDepositQuery = z.object({
   q: z.string().trim().max(80).optional().default(""),
   status: z.enum(["open", "awaiting_payment", "under_review", "credited", "rejected", "expired", "cancelled", "failed"]).optional(),
-  method: z.enum(["bank", "crypto", "card", "paypal"]).optional(),
+  method: z.enum(["bank", "crypto", "card", "paypal", "nowpayments"]).optional(),
   sort: z.enum(["newest", "oldest", "amount"]).optional().default("newest"),
   page: z.coerce.number().int().min(1).max(1000).optional().default(1),
   pageSize: z.coerce.number().int().min(1).max(50).optional().default(20),
@@ -318,6 +325,16 @@ export async function getDepositForStaff(db: Executor, reference: string, viewer
     blockers.length = 0;
     next = { id: "none", label: "Review in Crypto payments", explain: "Crypto payments are verified against the blockchain in Payments → Crypto payments." };
   }
+  const gateway = d.method === "nowpayments" ? await nowpaymentsDetails(db, d.id) : null;
+  if (d.method === "nowpayments") {
+    // NOWPayments confirms payments itself; staff only decide on the ones it sent for review.
+    blockers.length = 0;
+    if (status === "under_review")
+      next = { id: "verify_and_credit", label: "Approve and credit", explain: `${d.statusReason ?? "This payment needs a staff decision."} NOWPayments status: ${gateway?.status ?? "unknown"}. Check it in the NOWPayments dashboard, then credit or reject.` };
+    else if (status === "awaiting_payment" || status === "settling")
+      next = { id: "wait_for_customer", label: "Waiting for NOWPayments", explain: "The customer pays on the NOWPayments checkout. The wallet is credited automatically once NOWPayments confirms it." };
+    else next = { id: "none", label: "No action needed", explain: STAFF_EXPLAIN[status] ?? DEPOSIT_STATUS_META[status].explain };
+  }
 
   const who = (n: string | null, e: string) => n || e;
   return {
@@ -338,7 +355,8 @@ export async function getDepositForStaff(db: Executor, reference: string, viewer
     notes: notes.map((n) => ({ id: n.id, body: n.body, at: n.at.toISOString(), by: who(n.byName, n.byEmail) })),
     ledgerEntry: entry ? { id: entry.id, kind: entry.kind, postedAt: entry.createdAt.toISOString(), idempotencyKey: entry.idempotencyKey } : null,
     // Crypto deposits are verified on their own screen; the bank-transfer actions never apply to them.
-    verification: d.method === "crypto" ? { ...method.verification, available: false } : method.verification,
+    verification: d.method === "crypto" ? { ...method.verification, available: false } : d.method === "nowpayments" ? { ...method.verification, available: status === "under_review" } : method.verification,
+    gateway,
     blockers,
     next,
   };
@@ -421,6 +439,8 @@ export async function verifyAndCredit(db: Db, staff: Staff, reference: string, c
     const [d] = await tx.select().from(deposits).where(eq(deposits.publicRef, reference)).for("update").limit(1);
     if (!d) throw errors.notFound("That deposit");
     if (d.status === "credited") return { credited: true, replayed: true, entryId: d.creditedEntryId! };
+    // NOWPayments already confirmed the payment: one staff decision credits it.
+    if (d.method === "nowpayments") return approveNowpaymentsDeposit(tx, staff, d, client);
     requireVerification(d.method as DepositMethodId);
     if (d.status !== "under_review") throw errors.conflict("Record the bank receipt (review 1 of 2) before verifying.");
     const [first] = await tx.select().from(depositReviews).where(and(eq(depositReviews.depositId, d.id), eq(depositReviews.step, "first"))).limit(1);
@@ -459,12 +479,17 @@ export async function rejectDeposit(db: Db, staff: Staff, reference: string, raw
     if (!d) throw errors.notFound("That deposit");
     // Crypto payments are rejected from their own screen, which also closes the linked order.
     if (d.method === "crypto" && !opts.crypto) throw new AppError("FEATURE_DISABLED", "Crypto payments are reviewed in Payments → Crypto payments.");
+    // An unpaid NOWPayments checkout can still be paid, so only a payment sent for review can be rejected.
+    if (d.method === "nowpayments" && d.status !== "under_review") throw errors.conflict("Only NOWPayments payments waiting for review can be rejected. Unpaid checkouts expire by themselves.");
     if (!["awaiting_payment", "expired", "under_review"].includes(d.status)) throw errors.conflict(`This deposit is ${DEPOSIT_STATUS_META[d.status as DepositStatus].label.toLowerCase()} and can't be rejected.`);
     if (d.status === "expired") {
       // An expired request with nothing received is already closed for the customer.
       throw errors.conflict("This request has expired. Record a late receipt or leave it expired.");
     }
-    if (d.status === "under_review") {
+    if (d.status === "under_review" && d.method === "nowpayments") {
+      // NOWPayments confirmed the payment itself, so the staff decision is the first (and only) review.
+      await tx.insert(depositReviews).values({ depositId: d.id, step: "first", decision: "reject", checklist: { source: "nowpayments", reason }, decidedBy: staff.userId });
+    } else if (d.status === "under_review") {
       const [first] = await tx.select().from(depositReviews).where(and(eq(depositReviews.depositId, d.id), eq(depositReviews.step, "first"))).limit(1);
       if (first?.decidedBy === staff.userId) throw errors.conflict("You recorded this receipt. A different staff member must review it.");
       await tx.insert(depositReviews).values({ depositId: d.id, step: "second", decision: "reject", checklist: { reason }, decidedBy: staff.userId });
