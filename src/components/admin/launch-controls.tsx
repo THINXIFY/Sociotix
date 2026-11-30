@@ -221,6 +221,7 @@ export function LaunchControls() {
             </div>
           ) : null}
 
+          {o.viewer.isOwner && !o.checkout.open && !o.commerceLock ? <OwnerLaunch o={o} post={post} /> : null}
           <StatusCards o={o} setAsk={setAsk} post={post} />
           <Requests o={o} setAsk={setAsk} post={post} />
 
@@ -250,6 +251,87 @@ export function LaunchControls() {
 }
 
 type Post = (body: Record<string, unknown>, url?: string) => Promise<void>;
+
+/**
+ * LAUNCH-OWNER-01: the owner opens ordering in one step. Records the approvals for every listed, priced service,
+ * activates them, signs off the launch and opens checkout, all under the owner's name and audited.
+ */
+function OwnerLaunch({ o, post }: { o: LaunchOverview; post: Post }) {
+  const [services, setServices] = React.useState(false);
+  const [controls, setControls] = React.useState(false);
+  const [note, setNote] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const { launchable, blockers } = o.ownerLaunch;
+  const ready = services && controls && !blockers.length && !busy;
+
+  const launch = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await post({ type: "owner_launch", confirmServices: true, confirmControls: true, note });
+    } catch (e) {
+      if (!(e instanceof ApiError && e.code === "REAUTH_CANCELLED")) setError(e instanceof Error ? e.message : "That didn't work. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card className="mt-5 overflow-hidden border-primary/30">
+      <div className="bg-gradient-to-br from-primary/[0.07] to-transparent p-5 sm:p-6 dark:from-primary/15">
+        <div className="flex flex-wrap items-start gap-4">
+          <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-primary text-primary-foreground" aria-hidden>
+            <ShoppingCart className="size-6" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 className="font-heading text-lg font-bold">Open ordering now</h2>
+            <p className="mt-0.5 text-sm text-muted-foreground">
+              One step for an owner-run team: approves and activates {launchable === 1 ? "1 priced service" : `all ${launchable} priced services`}, records the launch sign-offs and opens checkout. Customers pay from their balance; your team fulfils orders in Admin → Orders.
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-4 space-y-2.5 rounded-xl border bg-card p-4">
+          <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+            <input type="checkbox" checked={services} onChange={(e) => setServices(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]" />
+            <span>Our team has checked these services against each platform&apos;s rules, and we fulfil them ourselves.</span>
+          </label>
+          <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+            <input type="checkbox" checked={controls} onChange={(e) => setControls(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]" />
+            <span>Our Terms, Refund and Privacy pages and our payment checks are agreed (records the legal &amp; tax and financial controls sign-offs).</span>
+          </label>
+          <details className="text-sm">
+            <summary className="cursor-pointer text-xs font-semibold text-muted-foreground">Add a note (optional)</summary>
+            <TextArea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={500} placeholder="For example: launch day, 1 December." aria-label="Note" className="mt-2" />
+          </details>
+        </div>
+
+        {blockers.length ? (
+          <ul className="mt-3 space-y-1.5 rounded-xl border border-soon/40 bg-soon-soft/50 p-3.5 text-sm">
+            {blockers.map((b) => (
+              <li key={b} className="flex gap-2">
+                <CircleAlert className="mt-0.5 size-4 shrink-0 text-soon" aria-hidden /> {b}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {error ? (
+          <p role="alert" className="mt-3 flex gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+            <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden /> {error}
+          </p>
+        ) : null}
+
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <button type="button" className={cn(primaryBtn, "h-11 px-5")} disabled={!ready} onClick={launch}>
+            <LockOpen className="size-4" aria-hidden /> {busy ? "Opening…" : launchable ? `Activate ${launchable} service${launchable === 1 ? "" : "s"} and open ordering` : "Open ordering"}
+          </button>
+          <span className="text-xs text-muted-foreground">Recorded under your name. You can close ordering or suspend any service at any time.</span>
+        </div>
+      </div>
+    </Card>
+  );
+}
 type SetAsk = (a: Ask | null) => void;
 
 /* -------------------------------------------------------------------------- */

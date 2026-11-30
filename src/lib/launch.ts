@@ -178,6 +178,8 @@ export interface LaunchOverview {
   services: { total: number; active: number; ready: number; inReview: number; notStarted: number; unavailable: number };
   signoffs: { id: SignoffId; recorded: boolean; at: string | null; by: string | null; evidence: string | null }[];
   staff: { mfaReady: number; needed: number };
+  /** LAUNCH-OWNER-01: services the owner can activate in one step, and what would still stop ordering opening. */
+  ownerLaunch: { launchable: number; blockers: string[] };
   reconciliation: { ok: boolean; checkedAt: string; exceptions: { code: string; message: string; reference?: string }[]; error: string | null };
   requests: LaunchRequestView[];
   platforms: { id: string; name: string }[];

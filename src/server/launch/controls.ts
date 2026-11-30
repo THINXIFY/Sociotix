@@ -26,6 +26,7 @@ import { getEnv } from "../env";
 import { AppError, errors } from "../errors";
 import { checkoutEnabled } from "../orders/orders";
 import { CRYPTO_SUSPENDED_KEY, cryptoEnvOn, cryptoSuspended, optionsForStaff } from "../payments/crypto/options";
+import { nowpaymentsAvailable } from "../payments/nowpayments";
 import { reconcile } from "../payments/reconcile";
 
 /*
@@ -452,6 +453,113 @@ export async function suspendCrypto(db: Db, actor: LaunchActor, raw: unknown, cl
   });
 }
 
+/* Owner launch (LAUNCH-OWNER-01) ------------------------------------------------------------------------------------ */
+
+export const ownerLaunchSchema = z
+  .object({
+    type: z.literal("owner_launch"),
+    /** "Our team has checked these services against each platform's rules and fulfils them ourselves." */
+    confirmServices: z.literal(true, { message: "Confirm that your team has checked these services and will fulfil them." }),
+    /** "Terms, refunds, privacy and our payment controls are agreed." (records both launch sign-offs) */
+    confirmControls: z.literal(true, { message: "Confirm that the legal pages and payment controls are agreed." }),
+    note: z.string().trim().max(500).optional().default(""),
+  })
+  .strict();
+
+/** What must hold for the owner to open ordering alone: payments work, money reconciles, something is for sale. */
+async function ownerCheckoutBlockers(db: Db): Promise<string[]> {
+  const out: string[] = [];
+  if (commerceLocked()) out.push(LOCK_MESSAGE);
+  let bank = true;
+  try {
+    bank = getEnv().PAYMENTS_BANK_ENABLED;
+  } catch {
+    /* unreadable configuration: treat as unsafe */
+  }
+  if (bank) out.push("Bank transfers must stay off (PAYMENTS_BANK_ENABLED=false).");
+  const manualCrypto = cryptoEnvOn() && !(await cryptoSuspended(db).catch(() => true)) && (await enabledWallets(db)) > 0;
+  const gateway = await nowpaymentsAvailable(db).catch(() => false);
+  if (!manualCrypto && !gateway) out.push("Customers have no way to add funds: switch on NOWPayments or at least one crypto wallet in Payments first.");
+  if ((await activeServiceCount(db)) === 0) out.push("No service can be sold: services need a price and must be visible and published in Services & Pricing.");
+  const r = await reconcile(db).catch(() => null);
+  if (!r) out.push("Reconciliation couldn't run. It must pass before checkout opens.");
+  else if (blockingExceptions(r).length) out.push(`Reconciliation has ${blockingExceptions(r).length} exception(s) to resolve first (Launch controls → Financial readiness).`);
+  return out;
+}
+
+/**
+ * The owner launches alone (in-house fulfilment, single-owner team): records the six approvals for every listed,
+ * priced service that isn't active yet, activates them, records the two launch sign-offs, and opens checkout — in
+ * one transaction, under the owner's name, with the owner's written confirmation, re-authenticated (route) and
+ * audited. The rules that protect money still apply: payments must work and reconciliation must pass. Two-person
+ * review stays the path for everyone else, and closing checkout is still one step.
+ */
+export async function ownerLaunch(db: Db, actor: LaunchActor, raw: unknown, client: Client = {}) {
+  if (!isOwner(actor)) throw errors.forbidden("launch ordering alone (owner only)");
+  const input = ownerLaunchSchema.parse(raw);
+  if (commerceLocked()) throw errors.conflict(LOCK_MESSAGE);
+  const note = input.note ? text(input.note, "note", 1, "The note") : "";
+  const evidence = (what: string) => `Owner launch: ${what}${note ? ` Note: ${note}` : ""}`.slice(0, 2000);
+  const GATE_EVIDENCE: Record<GateId, string> = {
+    policy: "the owner confirmed this service was checked against the platform's rules and our acceptable-use policy.",
+    supplier: "fulfilled in-house by the Sociotix team (no external supplier).",
+    fulfillment: "fulfilled manually by our team from the admin Orders page, with delivery recorded before completion.",
+    payment: "paid from the customer's wallet balance (topped up with crypto).",
+    legal: "Terms, Refund and Privacy pages published; the owner accepts them for this service.",
+    technical: "ordering, wallet charge and the admin fulfilment flow are in place.",
+  };
+
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('launch.owner'))`);
+    const all = await loadServices(tx);
+    const targets = all.filter((l) => listable(l) && !l.e?.activatedAt);
+    const now = new Date();
+    let approvals = 0;
+    for (const l of targets) {
+      const row = await lockEligibility(tx, l.s.id);
+      const set: Record<string, unknown> = { updatedAt: now };
+      for (const g of GATE_IDS) {
+        const cols = GATE_COLUMNS[g];
+        if (row[cols.at]) continue;
+        set[cols.at] = now;
+        set[cols.by] = actor.userId;
+        approvals++;
+        await tx.insert(launchEvents).values({ serviceId: l.s.id, action: "approved", item: g, note: evidence(GATE_EVIDENCE[g]), actorUserId: actor.userId });
+      }
+      set.activatedAt = now;
+      set.activatedBy = actor.userId;
+      await tx.update(serviceEligibility).set(set).where(eq(serviceEligibility.serviceId, l.s.id));
+      await tx.insert(launchEvents).values({ serviceId: l.s.id, action: "activated", note: evidence("activated in the owner launch."), actorUserId: actor.userId });
+    }
+    const signoffs = await signoffState(tx);
+    const signed: SignoffId[] = [];
+    for (const id of SIGNOFF_IDS) {
+      if (signoffs.get(id)?.action === "signoff_recorded") continue;
+      signed.push(id);
+      await tx.insert(launchEvents).values({ action: "signoff_recorded", item: id, note: evidence(`${SIGNOFFS[id].label} confirmed by the owner.`), actorUserId: actor.userId });
+    }
+    let opened = false;
+    if (!(await checkoutEnabled(tx))) {
+      const blockers = await ownerCheckoutBlockers(tx as unknown as Db);
+      if (blockers.length) throw errors.conflict(blockers[0]!);
+      await setFlag(tx, CHECKOUT_KEY, true, actor.userId);
+      await tx.insert(launchEvents).values({ action: "checkout_opened", note: evidence("ordering opened by the owner."), actorUserId: actor.userId });
+      opened = true;
+    }
+    await audit(tx, {
+      actorUserId: actor.userId,
+      actorType: "staff",
+      action: "launch.owner_launch",
+      targetType: "launch",
+      targetId: CHECKOUT_KEY,
+      after: { servicesActivated: targets.length, approvalsRecorded: approvals, signoffs: signed, checkoutOpened: opened },
+      ip: client.ip,
+      userAgent: client.userAgent,
+    });
+    return { servicesActivated: targets.length, checkoutOpened: opened };
+  });
+}
+
 /* Two-person requests ---------------------------------------------------------------------------------------------- */
 
 const APPROVER: Record<LaunchRequestAction, Permission> = { open_checkout: "settings:manage", resume_crypto: "approveDeposits" };
@@ -640,6 +748,10 @@ export async function launchOverview(db: Db, actor: LaunchActor): Promise<Launch
       return { id, recorded: on, at: on ? s!.createdAt.toISOString() : null, by: on && s!.actorUserId ? (who.get(s!.actorUserId) ?? "Staff") : null, evidence: on ? s!.note : null };
     }),
     staff: { mfaReady: staff, needed: MIN_MFA_STAFF },
+    ownerLaunch: {
+      launchable: rows.filter((l) => listable(l) && !l.e?.activatedAt).length,
+      blockers: checkoutOpen ? [] : (await ownerCheckoutBlockers(db)).filter((b) => !b.startsWith("No service can be sold") || rows.every((l) => !listable(l))),
+    },
     reconciliation: recon
       ? { ok: blockingExceptions(recon).length === 0, checkedAt: recon.checkedAt, exceptions: recon.exceptions.map((x) => ({ code: x.code, message: x.message, reference: x.reference })), error: null }
       : { ok: false, checkedAt: new Date().toISOString(), exceptions: [], error: "Reconciliation couldn't run." },

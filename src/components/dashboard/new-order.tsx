@@ -51,6 +51,7 @@ import {
 import { count, DEMO_WALLET, money, usd } from "@/lib/demo-account";
 import { formatPrice as formatCatalogPrice, useDisplay } from "@/lib/i18n";
 import { isForeignHost, LINK_HOSTS, parseLink } from "@/lib/links";
+import { api } from "@/lib/live-account";
 import { cn } from "@/lib/utils";
 import {
   clearReorderDraft,
@@ -410,9 +411,47 @@ function OrderFlow({ params }: { params: URLSearchParams }) {
   const cryptoState = useCryptoAvailability(Boolean(liveAccount));
   const cryptoReady = Boolean(liveAccount && cryptoState.data?.open && cryptoState.data.checkoutOpen);
   const [cryptoOpen, setCryptoOpen] = React.useState(false);
+  // Ordering from the wallet balance (live mode, once checkout is open).
+  const checkoutOpen = Boolean(liveAccount && cryptoState.data?.checkoutOpen);
+  const totalCents = service ? orderCents(service, values) : null;
+  const availableCents = liveAccount?.wallet.availableCents ?? 0;
+  const orderKeys = React.useRef(new Map<string, string>());
+  const [placing, setPlacing] = React.useState(false);
+  const [placeError, setPlaceError] = React.useState<string | null>(null);
+  const placeOrder = async () => {
+    if (!service || placing) return;
+    const body = orderRequestOf(service, values);
+    // One key per exact order: a double click or retry can't charge twice.
+    const sig = JSON.stringify(body);
+    let k = orderKeys.current.get(sig);
+    if (!k) {
+      k = crypto.randomUUID().replace(/-/g, "");
+      orderKeys.current.set(sig, k);
+    }
+    setPlacing(true);
+    setPlaceError(null);
+    try {
+      const res = await api<{ order: { reference: string } }>("/api/account/orders", { method: "POST", headers: { "idempotency-key": k }, body: JSON.stringify(body) });
+      void liveAccount?.refreshWallet();
+      router.push(`/dashboard/orders?order=${encodeURIComponent(res.order.reference)}&placed=1`);
+    } catch (e) {
+      setPlaceError(e instanceof Error ? e.message : "Your order wasn't placed. Please try again.");
+      setPlacing(false);
+    }
+  };
 
   const ctx: FlowContext = {
     crypto: { state: cryptoState, ready: cryptoReady, open: cryptoOpen, setOpen: setCryptoOpen },
+    balance: {
+      live: Boolean(liveAccount),
+      checkoutOpen,
+      availableCents,
+      totalCents,
+      enough: totalCents !== null && availableCents >= totalCents,
+      place: placeOrder,
+      placing,
+      error: placeError,
+    },
     claimFocus,
     step,
     platform,
@@ -519,6 +558,8 @@ interface FlowContext {
   initialView: BrowseView;
   /** PAY-CRYPTO: paying for this order with crypto (live mode, when crypto payments and ordering are both open). */
   crypto: { state: ReturnType<typeof useCryptoAvailability>; ready: boolean; open: boolean; setOpen: (open: boolean) => void };
+  /** Paying from the wallet balance once checkout is open (live mode). */
+  balance: { live: boolean; checkoutOpen: boolean; availableCents: number; totalCents: number | null; enough: boolean; place: () => void; placing: boolean; error: string | null };
 }
 
 type StepProps = { ctx: FlowContext };
@@ -1714,12 +1755,13 @@ function ReviewStep({ ctx, service }: StepProps & { service: Service }) {
           </h3>
           <PriceRows service={service} values={ctx.values} hideAmount className="mt-2.5" />
         </section>
+        {live && ctx.balance.checkoutOpen && service.price ? <BalancePayPanel ctx={ctx} /> : null}
         {live ? <CryptoPayPanel service={service} values={ctx.values} crypto={ctx.crypto} /> : null}
       </Panel>
 
       {/* One consolidated notice: checkout status first, then what to know about the service */}
       <Panel className="overflow-hidden" aria-labelledby="before-title">
-        <div role="status" className={cn("flex gap-3 border-b border-soon/20 bg-soon-soft/50 p-4 sm:p-5", cryptoReady && "hidden")}>
+        <div role="status" className={cn("flex gap-3 border-b border-soon/20 bg-soon-soft/50 p-4 sm:p-5", (cryptoReady || ctx.balance.checkoutOpen) && "hidden")}>
           <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-soon-soft text-soon" aria-hidden>
             <Lock className="size-4" />
           </span>
@@ -1755,6 +1797,42 @@ function orderRequestOf(service: Service, values: Values): OrderRequest {
     } else if (v) details[f.id] = v;
   }
   return { serviceId: service.id, quantity: parseNumber(values.quantity ?? "") || 0, link: (values.link ?? "").trim(), details };
+}
+
+/** Pay for the order from the wallet balance: the main way to order once checkout is open. */
+function BalancePayPanel({ ctx }: { ctx: FlowContext }) {
+  const b = ctx.balance;
+  const short = b.totalCents !== null ? Math.max(0, b.totalCents - b.availableCents) : 0;
+  return (
+    <section className="border-t px-4 py-4 sm:px-6" aria-labelledby="balance-pay-title">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h3 id="balance-pay-title" className="font-semibold">
+            Pay from your balance
+          </h3>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            {b.enough
+              ? `You have ${formatCents(b.availableCents)}. After this order: ${formatCents(b.availableCents - (b.totalCents ?? 0))}.`
+              : `You have ${formatCents(b.availableCents)}. Add ${formatCents(short)} more to place this order.`}
+          </p>
+        </div>
+        {b.enough ? (
+          <button type="button" onClick={b.place} disabled={b.placing} className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold whitespace-nowrap text-primary-foreground hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-primary/35 focus-visible:outline-none disabled:opacity-60 sm:w-auto">
+            <CircleCheck className="size-4" aria-hidden /> {b.placing ? "Placing order…" : `Place order · ${formatCents(b.totalCents ?? 0)}`}
+          </button>
+        ) : (
+          <Link href={`/dashboard/add-funds?amount=${Math.max(10, Math.ceil(short / 100))}`} className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold whitespace-nowrap text-primary-foreground hover:bg-primary/90 sm:w-auto">
+            Add {formatCents(short)} to balance
+          </Link>
+        )}
+      </div>
+      {b.error ? (
+        <p role="alert" className="mt-3 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm">
+          {b.error}
+        </p>
+      ) : null}
+    </section>
+  );
 }
 
 function CryptoPayPanel({ service, values, crypto }: { service: Service; values: Values; crypto: FlowContext["crypto"] }) {
@@ -1841,7 +1919,9 @@ function actionState(ctx: FlowContext) {
     case 2:
       return { disabled: false, hint: null };
     default:
+      if (ctx.balance.checkoutOpen && ctx.service?.price && ctx.balance.enough) return { disabled: false, hint: "Paid from your balance" };
       if (ctx.crypto.ready && ctx.service?.price) return { disabled: false, hint: "Pay with USDT, BTC, ETH or BNB" };
+      if (ctx.balance.checkoutOpen && ctx.service?.price) return { disabled: true, hint: "Add funds to your balance to place this order." };
       return {
         disabled: true,
         hint: ctx.service?.price ? "Checkout isn't open yet — nothing is charged." : "Pricing pending — ordering opens once this service is verified.",
@@ -1852,12 +1932,13 @@ function actionState(ctx: FlowContext) {
 function PrimaryAction({ ctx, compact, className }: { ctx: FlowContext; compact?: boolean; className?: string }) {
   const { disabled } = actionState(ctx);
   const review = ctx.step === 3;
-  const payCrypto = review && ctx.crypto.ready;
+  const payBalance = review && ctx.balance.checkoutOpen && Boolean(ctx.service?.price) && ctx.balance.enough;
+  const payCrypto = review && !payBalance && ctx.crypto.ready;
   return (
     <button
       type="button"
-      onClick={payCrypto ? () => ctx.crypto.setOpen(true) : ctx.next}
-      disabled={disabled}
+      onClick={payBalance ? ctx.balance.place : payCrypto ? () => ctx.crypto.setOpen(true) : ctx.next}
+      disabled={disabled || (payBalance && ctx.balance.placing)}
       aria-disabled={disabled}
       className={cn(
         "inline-flex h-12 items-center justify-center gap-2 rounded-full bg-primary px-6 text-[0.95rem] font-semibold whitespace-nowrap text-primary-foreground shadow-[0_10px_28px_-14px_rgb(112_71_235/0.8)] transition-[background-color,translate] hover:-translate-y-px hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-primary/35 focus-visible:outline-none active:translate-y-0 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none disabled:hover:translate-y-0 motion-reduce:hover:translate-y-0",
@@ -1865,7 +1946,7 @@ function PrimaryAction({ ctx, compact, className }: { ctx: FlowContext; compact?
       )}
     >
       {review ? <Lock className="size-4" aria-hidden /> : null}
-      {payCrypto ? "Pay with crypto" : (compact ? COMPACT_LABEL : ACTION_LABEL)[ctx.step]}
+      {payBalance ? (ctx.balance.placing ? "Placing…" : "Place order") : payCrypto ? "Pay with crypto" : (compact ? COMPACT_LABEL : ACTION_LABEL)[ctx.step]}
       {review ? null : <ArrowRight className="size-4 rtl:-scale-x-100" aria-hidden />}
     </button>
   );

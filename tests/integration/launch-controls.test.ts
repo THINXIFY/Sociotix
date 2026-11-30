@@ -17,6 +17,7 @@ import {
   type LaunchActor,
   launchOverview,
   listLaunchServices,
+  ownerLaunch,
   recordApproval,
   recordSignoff,
   revokeApproval,
@@ -25,6 +26,7 @@ import {
   suspendService,
 } from "@/server/launch/controls";
 import { cryptoAvailability } from "@/server/payments/crypto/payments";
+import { setNowpaymentsSwitch } from "@/server/payments/nowpayments";
 import { getEnv } from "@/server/env";
 import { runMigrations } from "../../scripts/db/migrate";
 import { seedReferenceData } from "../../scripts/db/seed";
@@ -65,6 +67,7 @@ const env = (vars: Record<string, string | undefined>) => {
 const unlock = () => env({ COMMERCE_LOCK: "false", PAYMENTS_CRYPTO_ENABLED: "true" });
 const lock = () => env({ COMMERCE_LOCK: undefined, PAYMENTS_CRYPTO_ENABLED: undefined });
 const purchasable = async (id = SVC) => (await db.execute<{ n: number }>(sql`select count(*)::int as n from purchasable_services where service_id = ${id}`)).rows[0]!.n;
+const SIGNOFF_TEST_IDS = ["legal_tax", "financial_controls"] as const;
 const checkoutOn = async () => (await db.select().from(platformSettings).where(eq(platformSettings.key, "commerce.checkout_enabled")))[0]?.value === true;
 
 /** Five approvals by `a`, Legal by the owner (the only role that may record it). */
@@ -321,5 +324,44 @@ describe("routes", () => {
     expect((await r.json()).error.code).toBe("REAUTH_REQUIRED");
     const s = await serviceRoute(new Request(`${ORIGIN}/api/admin/launch/services/${SVC}`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/json" }, body: JSON.stringify({ type: "activate", note: "Route activation test" }) }), { params: Promise.resolve({ id: SVC }) } as never);
     expect((await s.json()).error.code).toBe("REAUTH_REQUIRED");
+  });
+});
+
+describe("owner launch (LAUNCH-OWNER-01): one owner, in-house fulfilment", () => {
+  const confirm = { type: "owner_launch", confirmServices: true, confirmControls: true } as const;
+  const NP = { NOWPAYMENTS_API_KEY: "TEST-API-KEY-FIXTURE", NOWPAYMENTS_IPN_SECRET: "test-ipn-secret-0123456789", NOWPAYMENTS_SANDBOX: "true" };
+
+  it("is owner-only, needs both confirmations, and respects the commerce lock", async () => {
+    lock();
+    expect(await codeOf(ownerLaunch(db, AD, confirm))).toBe("FORBIDDEN");
+    expect(await codeOf(ownerLaunch(db, O, { ...confirm, confirmControls: false }))).toBe("ZOD");
+    expect(await codeOf(ownerLaunch(db, O, confirm))).toBe("CONFLICT");
+  });
+
+  it("activates every listed, priced service, signs off and opens checkout in one step, under the owner's name", async () => {
+    unlock();
+    env(NP);
+    await setNowpaymentsSwitch(db, { userId: owner.user.id }, { enabled: true });
+    if (await checkoutOn()) await closeCheckout(db, O, { reason: "Reset before the owner launch test." });
+    for (const id of SIGNOFF_TEST_IDS) if ((await launchOverview(db, O)).signoffs.find((x) => x.id === id)?.recorded) await revokeSignoff(db, O, { id, reason: "Reset before the owner launch test." });
+    const before = await launchOverview(db, O);
+    expect(before.ownerLaunch.blockers).toEqual([]);
+    const result = await ownerLaunch(db, O, { ...confirm, note: "Launch day." });
+    expect(result.checkoutOpened).toBe(true);
+    expect(await checkoutOn()).toBe(true);
+    for (const id of [SVC, "tiktok-followers"]) expect(await purchasable(id)).toBe(1);
+    const [e] = await db.select().from(serviceEligibility).where(eq(serviceEligibility.serviceId, "tiktok-followers"));
+    expect(e).toMatchObject({ activatedBy: owner.user.id, supplierVerifiedBy: owner.user.id });
+    const after = await launchOverview(db, O);
+    expect(after.signoffs.every((x) => x.recorded)).toBe(true);
+    expect(after.checkout.open).toBe(true);
+    const audits = await db.select().from(auditLog).where(eq(auditLog.action, "launch.owner_launch"));
+    expect(audits.at(-1)!.after).toMatchObject({ checkoutOpened: true });
+    // Running it again changes nothing.
+    expect(await ownerLaunch(db, O, confirm)).toEqual({ servicesActivated: 0, checkoutOpened: false });
+    // Closing is still one step.
+    await closeCheckout(db, O, { reason: "Closing after the owner launch test." });
+    expect(await checkoutOn()).toBe(false);
+    env({ NOWPAYMENTS_API_KEY: undefined, NOWPAYMENTS_IPN_SECRET: undefined, NOWPAYMENTS_SANDBOX: undefined });
   });
 });
