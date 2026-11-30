@@ -334,7 +334,6 @@ describe("SMM-E2E-01 · 4. happy path through the customer and admin APIs", () =
     const post = (action: string, body: object = {}) => call(orderAction, { method: "POST", body: JSON.stringify(body) }, actCtx(o.reference, action));
     expect((await post("approve")).status).toBe(200);
     expect((await post("approve")).status).toBe(409); // a second approval is refused
-    expect((await post("start", { fulfillmentRef: "MAN-E2E-0001" })).status).toBe(409); // not assigned yet
     expect((await post("assign")).status).toBe(200);
     expect((await post("start", { fulfillmentRef: "MAN-E2E-0001" })).status).toBe(200);
     expect((await post("progress", { note: "Delivery started on the post." })).status).toBe(200);

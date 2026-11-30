@@ -28,6 +28,7 @@ const order = (over: Partial<CustomerOrder> = {}): CustomerOrder => ({
   placedAt: "2026-10-30T10:00:00.000Z",
   startedAt: null,
   completedAt: null,
+  progress: { delivered: null, quantity: 1000, at: null, note: null, eta: null },
   closedAt: null,
   canCancel: true,
   canUpdateDetails: false,

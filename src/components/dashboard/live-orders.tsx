@@ -12,6 +12,7 @@ import { formatDate, formatDateTime, useDisplay } from "@/lib/i18n";
 import { api, ApiError } from "@/lib/live-account";
 import { type CustomerOrder, ORDER_STATUS_META, type OrderStatus, type OrderTone, PAYMENT_STATUS_META } from "@/lib/orders";
 import { cn } from "@/lib/utils";
+import { DeliveryCountdown } from "./countdown";
 import { useLiveAccount } from "./live-account";
 import {
   CloseButton,
@@ -109,9 +110,16 @@ const categoryOf = (o: CustomerOrder) => CATEGORY_META[o.service.category as Ser
 
 function noteOf(o: CustomerOrder): OrderRowView["note"] {
   if (o.status === "needs_customer_action") return { text: o.statusReason ?? "Action needed", tone: "attention" };
+  if ((o.status === "queued" || o.status === "in_progress" || o.status === "partial") && o.progress.eta) return { text: `Estimated delivery ${formatDateTime(o.progress.eta)}`, tone: "muted" };
   if (o.status === "completed" && o.completedAt) return { text: `Completed ${formatDate(o.completedAt)}`, tone: "muted" };
   if (o.statusReason && ["cancelled", "failed", "rejected", "refunded"].includes(o.status)) return { text: o.statusReason, tone: "muted" };
   return null;
+}
+
+function deliveredPct(o: CustomerOrder): OrderRowView["progress"] {
+  if (o.progress.delivered === null || !["in_progress", "partial"].includes(o.status) || !o.quantity) return null;
+  const pct = Math.min(100, Math.round((o.progress.delivered / o.quantity) * 100));
+  return { pct, label: `${o.progress.delivered.toLocaleString("en-US")} of ${o.quantity.toLocaleString("en-US")} delivered` };
 }
 
 function toRow(o: CustomerOrder): OrderRowView {
@@ -126,8 +134,8 @@ function toRow(o: CustomerOrder): OrderRowView {
     amount: cents(o.totalCents),
     quantity: o.quantity.toLocaleString("en-US"),
     status: <OrderBadge status={o.status} />,
-    // Live orders carry no delivered count, so no percentage is shown.
-    progress: null,
+    // The real count the team recorded; nothing is shown until they report one.
+    progress: deliveredPct(o),
     note: noteOf(o),
     flagged,
     dim: m.tone === "closed",
@@ -267,7 +275,7 @@ export function LiveOrders() {
               )
             }
           >
-            {filtered ? "Try another filter or search." : "Ordering isn't open yet. When it is, every order you place appears here with its real progress."}
+            {filtered ? "Try another filter or search." : "No orders yet. Every order you place appears here with its real progress."}
           </OrdersMessage>
         ) : (
           <>
@@ -310,14 +318,15 @@ function stepsOf(o: CustomerOrder): { label: string; state: StepState; at?: stri
   if (tone === "closed" || tone === "bad") {
     return [placed, { label: ORDER_STATUS_META[o.status].customerLabel, state: "closed", at: o.closedAt ? formatDate(o.closedAt) : null }];
   }
-  // 0 placed · 1 review · 2 delivery · 3 completed
-  const STAGE: Partial<Record<OrderStatus, number>> = { pending_review: 1, needs_customer_action: 1, queued: 2, in_progress: 2, partial: 2, completed: 4 };
+  // 0 placed · 1 accepted · 2 in progress · 3 delivered
+  const STAGE: Partial<Record<OrderStatus, number>> = { pending_review: 1, needs_customer_action: 1, queued: 2, in_progress: 3, partial: 3, completed: 5 };
   const current = STAGE[o.status] ?? 1;
+  const accepted = o.events.find((e) => e.type === "approved")?.at ?? null;
   return [
     placed,
-    { label: o.status === "needs_customer_action" ? "Needs you" : "Review", state: current > 1 ? "done" : o.status === "needs_customer_action" ? "blocked" : "current" },
-    { label: "Delivery", state: current > 2 ? "done" : current === 2 ? "current" : "upcoming", at: o.startedAt ? formatDate(o.startedAt) : null },
-    { label: "Completed", state: current > 3 ? "done" : "upcoming", at: o.completedAt ? formatDate(o.completedAt) : null },
+    { label: o.status === "needs_customer_action" ? "Needs you" : "Accepted", state: current > 1 ? "done" : o.status === "needs_customer_action" ? "blocked" : "current", at: accepted ? formatDate(accepted) : null },
+    { label: "In progress", state: current > 3 ? "done" : current >= 2 ? (current === 2 ? "upcoming" : "current") : "upcoming", at: o.startedAt ? formatDate(o.startedAt) : null },
+    { label: "Delivered", state: current > 4 ? "done" : "upcoming", at: o.completedAt ? formatDate(o.completedAt) : null },
   ];
 }
 
@@ -336,6 +345,56 @@ const NEXT_STEP: Partial<Record<OrderStatus, string>> = {
   failed: "Your payment is held for refund review. Contact support if you have questions about this order.",
   rejected: "The full amount was returned to your balance. You can place a new order with different details.",
 };
+
+/** What's been delivered so far and the team's latest word, from the order's own records. */
+function DeliveryProgress({ o }: { o: CustomerOrder }) {
+  const working = o.status === "in_progress" || o.status === "partial";
+  const done = o.status === "completed";
+  const d = o.progress.delivered ?? (done ? o.quantity : null);
+  if (!working && !done) {
+    if (o.status === "queued")
+      return (
+        <div className="mt-3 space-y-2">
+          <p className="rounded-xl bg-secondary/50 px-3.5 py-2.5 text-sm">Accepted. Our team starts on it shortly; you&apos;ll see progress here.</p>
+          {o.progress.eta ? <DeliveryCountdown eta={o.progress.eta} /> : null}
+        </div>
+      );
+    if (o.status === "pending_review") return <p className="mt-3 rounded-xl bg-secondary/50 px-3.5 py-2.5 text-sm">Our team is checking your order. This usually doesn&apos;t take long.</p>;
+    return null;
+  }
+  const pct = d !== null && o.quantity ? Math.min(100, Math.round((d / o.quantity) * 100)) : null;
+  return (
+    <div className="mt-4 space-y-3 rounded-2xl border p-4">
+      {o.progress.eta && working ? <DeliveryCountdown eta={o.progress.eta} /> : null}
+      {pct !== null ? (
+        <div>
+          <div className="flex items-baseline justify-between gap-3 text-sm">
+            <span>
+              <b className="font-heading text-lg tabular-nums">{d!.toLocaleString("en-US")}</b> <span className="text-muted-foreground">of {o.quantity.toLocaleString("en-US")} delivered</span>
+            </span>
+            <span className={cn("rounded-full px-2 py-0.5 text-xs font-bold tabular-nums", done ? "bg-ok-soft text-ok" : "bg-secondary text-secondary-foreground")}>{pct}%</span>
+          </div>
+          <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Delivered">
+            <div className={cn("h-full rounded-full transition-[width] duration-700 motion-reduce:transition-none", done ? "bg-ok" : "bg-primary")} style={{ width: `${pct}%` }} />
+          </div>
+          {o.progress.at && !done ? <p className="mt-1.5 text-xs text-muted-foreground">Updated {formatDateTime(o.progress.at)}</p> : null}
+        </div>
+      ) : (
+        <p className="flex items-center gap-2 text-sm">
+          <RefreshCw className="size-4 shrink-0 animate-spin text-primary [animation-duration:2.5s] motion-reduce:animate-none" aria-hidden />
+          Our team is working on it. The delivered count appears here as it updates.
+        </p>
+      )}
+      {o.progress.note && working ? (
+        <div className="rounded-xl bg-secondary/50 px-3.5 py-2.5 text-sm">
+          <p className="text-[0.7rem] font-bold tracking-wider text-muted-foreground uppercase">Latest from our team</p>
+          <p className="mt-0.5">{o.progress.note}</p>
+        </div>
+      ) : null}
+      {done ? <p className="flex items-center gap-1.5 text-sm font-medium text-ok"><CircleCheck className="size-4" aria-hidden /> Delivered{o.completedAt ? ` on ${formatDate(o.completedAt)}` : ""}. Thanks for ordering!</p> : null}
+    </div>
+  );
+}
 
 function OrderSheet({ reference, onClose, onChanged }: { reference: string | null; onClose: () => void; onChanged: () => void }) {
   const router = useRouter();
@@ -463,6 +522,7 @@ function OrderSheet({ reference, onClose, onChanged }: { reference: string | nul
                   <div className="mt-3">
                     <Lifecycle steps={stepsOf(o)} />
                   </div>
+                  <DeliveryProgress o={o} />
                 </section>
 
                 {/* AI-05: a plain-language explanation from this order's record (read-only, runs only when asked). */}

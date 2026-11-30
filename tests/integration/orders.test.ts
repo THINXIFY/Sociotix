@@ -294,16 +294,28 @@ describe("lifecycle & manual fulfilment", () => {
     const s = { userId: ops.user.id };
     expect(await codeOf(startFulfillment(db, s, order.reference, { fulfillmentRef: "MAN-1" }))).toBe("CONFLICT"); // not approved
     await approveOrder(db, s, order.reference);
-    expect(await codeOf(startFulfillment(db, s, order.reference, { fulfillmentRef: "MAN-1" }))).toBe("CONFLICT"); // not assigned
-    await assignOrder(db, s, order.reference, {});
+    // Starting an unassigned order assigns it to whoever starts it, in the same step.
     await startFulfillment(db, s, order.reference, { fulfillmentRef: "MAN-0001" });
+    expect(await codeOf(assignOrder(db, s, order.reference, {}))).toBe("resolved"); // already theirs: nothing changes
     await recordProgress(db, s, order.reference, { note: "Started delivery on the profile." });
+    // A delivered count the customer sees; it can't exceed the quantity, and an update needs a count or a message.
+    await recordProgress(db, s, order.reference, { delivered: 400 });
+    expect(await codeOf(recordProgress(db, s, order.reference, { delivered: order.quantity + 1 }))).toBe("VALIDATION_FAILED:delivered");
+    expect(await codeOf(recordProgress(db, s, order.reference, {}))).toBe("ZOD");
+    expect((await getOwnOrder(db, c.customer.id, order.reference))!.progress).toMatchObject({ delivered: 400, quantity: order.quantity, note: "Started delivery on the profile." });
+    // A delivery estimate the customer counts down to: 1 hour to 30 days, and the latest one wins.
+    expect(await codeOf(recordProgress(db, s, order.reference, { etaHours: 0 }))).toBe("ZOD");
+    expect(await codeOf(recordProgress(db, s, order.reference, { etaHours: 721 }))).toBe("ZOD");
+    await recordProgress(db, s, order.reference, { etaHours: 48 });
+    const eta = (await getOwnOrder(db, c.customer.id, order.reference))!.progress.eta!;
+    expect(Math.abs(new Date(eta).getTime() - (Date.now() + 48 * 3_600_000))).toBeLessThan(120_000);
     expect(await codeOf(completeOrder(db, s, order.reference, { ...done, checks: { deliveredAsOrdered: true } }))).toBe("ZOD");
-    expect(await codeOf(completeOrder(db, s, order.reference, { ...done, evidenceNote: "done" }))).toBe("ZOD");
+    expect(await codeOf(completeOrder(db, s, order.reference, { ...done, evidenceNote: "ok" }))).toBe("ZOD");
     await completeOrder(db, s, order.reference, done);
     const view = (await getOrderForStaff(db, order.reference, ops.user.id))!;
     expect(view).toMatchObject({ status: "completed", paymentStatus: "charged", revenueStatus: "deferred", fulfillment: { method: "manual", reference: "MAN-0001", assignedToMe: true } });
-    expect(view.events.map((e) => e.type)).toEqual(["created", "approved", "assigned", "fulfillment_started", "progress", "completed"]);
+    expect(view.events.map((e) => e.type)).toEqual(["created", "approved", "fulfillment_started", "progress", "progress", "progress", "completed"]);
+    expect((await getOwnOrder(db, c.customer.id, order.reference))!.progress.delivered).toBe(order.quantity);
     const mine = (await getOwnOrder(db, c.customer.id, order.reference))!;
     expect(mine.events.map((e) => e.label)).toContain("Completed");
     expect(JSON.stringify(mine)).not.toContain("MAN-0001"); // internal reference stays internal

@@ -301,6 +301,25 @@ function customerEvents(rows: (typeof orderEvents.$inferSelect)[]): OrderEventVi
     });
 }
 
+/** The latest real delivered count the team recorded (progress updates or completion), and the latest message. */
+function progressOf(rows: (typeof orderEvents.$inferSelect)[], quantity: number): CustomerOrder["progress"] {
+  let delivered: number | null = null;
+  let at: string | null = null;
+  let note: string | null = null;
+  let eta: string | null = null;
+  for (const e of rows) {
+    const dd = (e.data ?? {}) as Record<string, unknown>;
+    if (typeof dd.eta === "string") eta = dd.eta;
+    const d = (e.data ?? {}) as Record<string, unknown>;
+    if ((e.type === "progress" || e.type === "completed") && typeof d.delivered === "number") {
+      delivered = Math.min(d.delivered, quantity);
+      at = e.at.toISOString();
+    }
+    if (e.type === "progress" && typeof d.customerMessage === "string") note = d.customerMessage;
+  }
+  return { delivered, quantity, at, note, eta };
+}
+
 function toCustomer(o: OrderRow, events: (typeof orderEvents.$inferSelect)[]): CustomerOrder {
   const s = o.priceSnapshot as Record<string, unknown>;
   const status = o.status as OrderStatus;
@@ -322,6 +341,7 @@ function toCustomer(o: OrderRow, events: (typeof orderEvents.$inferSelect)[]): C
     closedAt: o.closedAt?.toISOString() ?? null,
     canCancel: CUSTOMER_CANCELLABLE.includes(status),
     canUpdateDetails: status === "needs_customer_action",
+    progress: progressOf(events, o.quantity),
     events: customerEvents(events),
   };
 }
@@ -435,7 +455,7 @@ export async function updateOwnOrderDetails(db: Db, actor: Customer, reference: 
 
 export const staffOrdersQuery = z.object({
   q: z.string().trim().max(80).optional().default(""),
-  status: z.enum(["open", "pending_review", "queued", "in_progress", "needs_customer_action", "completed", "failed", "rejected", "cancelled", "refunded"]).optional(),
+  status: z.enum(["open", "closed", "pending_review", "queued", "in_progress", "needs_customer_action", "completed", "failed", "rejected", "cancelled", "refunded"]).optional(),
   platform: z.string().regex(/^[a-z0-9-]{1,40}$/).optional(),
   assigned: z.enum(["me", "unassigned"]).optional(),
   sort: z.enum(["newest", "oldest", "amount"]).optional().default("newest"),
@@ -451,6 +471,8 @@ export async function listOrdersForStaff(db: Executor, raw: z.input<typeof staff
     conds.push(or(ilike(orders.publicRef, p), ilike(customers.publicRef, p), ilike(customers.firstName, p), ilike(customers.lastName, p), ilike(users.email, p), sql`${orders.priceSnapshot}->>'serviceName' ilike ${p}`, ilike(orders.link, p))!);
   }
   if (q.status === "open") conds.push(inArray(orders.status, OPEN_ORDER_STATUSES));
+  else if (q.status === "closed") conds.push(inArray(orders.status, ["cancelled", "rejected", "failed", "refunded"]));
+  else if (q.status === "in_progress") conds.push(inArray(orders.status, ["in_progress", "partial"]));
   else if (q.status) conds.push(eq(orders.status, q.status));
   if (q.platform) conds.push(sql`${orders.priceSnapshot}->>'platformId' = ${q.platform}`);
   if (q.assigned === "me" && viewerUserId) conds.push(eq(orders.assignedTo, viewerUserId));
@@ -459,7 +481,16 @@ export async function listOrdersForStaff(db: Executor, raw: z.input<typeof staff
   const [{ total }] = await db.select({ total: count() }).from(orders).innerJoin(customers, eq(customers.id, orders.customerId)).innerJoin(users, eq(users.id, customers.userId)).where(where);
   const assignee = alias(users, "assignee");
   const rows = await db
-    .select({ o: orders, customerRef: customers.publicRef, name: sql<string>`coalesce(nullif(${customers.displayName}, ''), ${customers.firstName} || ' ' || ${customers.lastName})`, email: users.email, assignee: sql<string | null>`coalesce(${assignee.name}, ${assignee.email})` })
+    .select({
+      o: orders,
+      customerRef: customers.publicRef,
+      name: sql<string>`coalesce(nullif(${customers.displayName}, ''), ${customers.firstName} || ' ' || ${customers.lastName})`,
+      email: users.email,
+      assignee: sql<string | null>`coalesce(${assignee.name}, ${assignee.email})`,
+      // The latest delivered count the team recorded (progress or delivery).
+      delivered: sql<number | null>`(select (e.data->>'delivered')::bigint from order_events e where e.order_id = ${orders.id} and e.data ? 'delivered' order by e.at desc limit 1)`.mapWith((v) => (v === null ? null : Number(v))),
+      eta: sql<string | null>`(select e.data->>'eta' from order_events e where e.order_id = ${orders.id} and e.data ? 'eta' order by e.at desc limit 1)`,
+    })
     .from(orders)
     .innerJoin(customers, eq(customers.id, orders.customerId))
     .innerJoin(users, eq(users.id, customers.userId))
@@ -482,6 +513,8 @@ export async function listOrdersForStaff(db: Executor, raw: z.input<typeof staff
         status: r.o.status as OrderStatus,
         paymentStatus: r.o.paymentStatus as OrderPaymentStatus,
         assignee: r.assignee,
+        delivered: r.delivered,
+        eta: r.eta,
         placedAt: r.o.placedAt.toISOString(),
       };
     }),
@@ -489,7 +522,14 @@ export async function listOrdersForStaff(db: Executor, raw: z.input<typeof staff
     page: q.page,
     pageSize: q.pageSize,
     pages: Math.max(1, Math.ceil(Number(total) / q.pageSize)),
-    queues: { review: by.pending_review ?? 0, needsInfo: by.needs_customer_action ?? 0, ready: by.queued ?? 0, inProgress: (by.in_progress ?? 0) + (by.partial ?? 0) },
+    queues: {
+      review: by.pending_review ?? 0,
+      needsInfo: by.needs_customer_action ?? 0,
+      ready: by.queued ?? 0,
+      inProgress: (by.in_progress ?? 0) + (by.partial ?? 0),
+      completed: by.completed ?? 0,
+      closed: (by.cancelled ?? 0) + (by.rejected ?? 0) + (by.failed ?? 0) + (by.refunded ?? 0),
+    },
   };
 }
 
@@ -543,11 +583,10 @@ export async function getOrderForStaff(db: Executor, reference: string, viewerUs
   const status = o.status as OrderStatus;
   const blockers: string[] = [];
   let next: { id: NextOrderAction; label: string } = { id: "none", label: "No action needed" };
-  if (status === "pending_review") next = { id: "approve", label: "Review and approve" };
+  if (status === "pending_review") next = { id: "approve", label: "New order: check it and accept" };
   else if (status === "queued") {
-    next = { id: "start", label: "Start fulfilment" };
-    if (!o.assignedTo) blockers.push("Assign the order before starting fulfilment.");
-  } else if (status === "in_progress" || status === "partial") next = { id: "complete", label: "Complete with evidence" };
+    next = { id: "start", label: "Accepted: start work when you begin" };
+  } else if (status === "in_progress" || status === "partial") next = { id: "complete", label: "Working on it: post updates, then mark delivered" };
   else if (status === "needs_customer_action") next = { id: "await_customer", label: "Waiting for the customer" };
   if (status === "failed" && o.paymentStatus === "refund_review") blockers.push("Refunds aren't enabled yet; the payment stays held for review.");
 
@@ -584,11 +623,30 @@ const reason = (min: number, label: string) => z.string().trim().min(min, `${lab
 export const reasonSchema = z.object({ reason: reason(10, "The reason") }).strict();
 export const infoRequestSchema = z.object({ message: reason(10, "The message") }).strict();
 export const assignSchema = z.object({ assigneeUserId: z.string().uuid().optional() }).strict();
-export const startSchema = z.object({ fulfillmentRef: z.string().trim().min(2).max(80).regex(/^[A-Za-z0-9 ._\/#-]+$/, "Use letters, numbers, spaces, dots, dashes, slashes or #.") }).strict();
-export const progressSchema = z.object({ note: reason(5, "The update"), evidenceUrl: z.string().trim().max(500).optional().default("") }).strict();
+/** How long until delivery, in hours from now: 1 hour to 30 days. The customer sees a countdown. */
+const etaHours = z.number().int().min(1, "Choose at least 1 hour.").max(720, "Choose at most 30 days.");
+export const approveSchema = z.object({ etaHours: etaHours.optional() }).strict();
+const etaOf = (hours: number | undefined) => (hours ? new Date(Date.now() + hours * 3_600_000).toISOString() : undefined);
+
+export const startSchema = z
+  .object({ etaHours: etaHours.optional(), fulfillmentRef: z.union([z.literal(""), z.string().trim().min(2).max(80).regex(/^[A-Za-z0-9 ._\/#-]+$/, "Use letters, numbers, spaces, dots, dashes, slashes or #.")]).optional().default("") })
+  .strict();
+/** A progress update the customer sees: how many are delivered so far (a real count) and/or a short message. */
+export const progressSchema = z
+  .object({
+    delivered: z.number().int().min(0).max(100_000_000).optional(),
+    note: z.union([z.literal(""), z.string().trim().min(3, "The update needs at least 3 characters.").max(500)]).optional().default(""),
+    evidenceUrl: z.string().trim().max(500).optional().default(""),
+    /** A new delivery estimate (hours from now), e.g. when it will take longer. */
+    etaHours: etaHours.optional(),
+  })
+  .strict()
+  .refine((v) => v.delivered !== undefined || v.note.trim().length > 0 || v.etaHours !== undefined, { message: "Add how many are delivered, a short update, or a new delivery time." });
 export const completeSchema = z
   .object({
-    evidenceNote: reason(20, "The completion evidence"),
+    evidenceNote: reason(5, "What was delivered"),
+    /** How many were delivered in the end (defaults to the ordered quantity). */
+    delivered: z.number().int().min(0).max(100_000_000).optional(),
     evidenceUrl: z.string().trim().max(500).optional().default(""),
     checks: z.object({ deliveredAsOrdered: z.literal(true, { message: "Confirm the order was delivered as ordered." }), verifiedOnTarget: z.literal(true, { message: "Confirm you checked the delivery on the target." }) }).strict(),
   })
@@ -653,11 +711,13 @@ async function staffTransition(
   await flushOutbox(db, outbox);
 }
 
-export const approveOrder = (db: Db, staff: Staff, reference: string, client?: Client) =>
+export const approveOrder = (db: Db, staff: Staff, reference: string, client?: Client, raw: unknown = {}) =>
   staffTransition(db, staff, reference, "approved", async (tx, o) => {
+    const { etaHours: hours } = approveSchema.parse(raw ?? {});
     if (o.status !== "pending_review") throw stateError(o, "approved");
     await tx.insert(orderReviews).values({ orderId: o.id, decision: "approved", decidedBy: staff.userId }).onConflictDoUpdate({ target: orderReviews.orderId, set: { decision: "approved", reason: null, decidedBy: staff.userId, decidedAt: new Date() } });
-    return { set: { status: "queued" }, events: [{ type: "approved", to: "queued", data: { notify: "order.accepted" } }] };
+    const eta = etaOf(hours);
+    return { set: { status: "queued" }, events: [{ type: "approved", to: "queued", data: { notify: "order.accepted", ...(eta ? { eta } : {}) } }] };
   }, client);
 
 export const requestOrderInfo = (db: Db, staff: Staff, reference: string, raw: unknown, client?: Client) =>
@@ -714,23 +774,42 @@ export const assignOrder = (db: Db, staff: Staff, reference: string, raw: unknow
     return { set: { assignedTo: target, fulfillmentMethod: "manual" }, events: [{ type: "assigned", data: { assignee: member!.name || member!.email, method: "manual" } }] };
   }, client);
 
-/** Record that manual fulfilment has started, with an internal reference. */
+/**
+ * Record that manual fulfilment has started. The internal reference is optional (the order ID is used), and an
+ * unassigned order is assigned to the staff member who starts it, in the same step.
+ */
 export const startFulfillment = (db: Db, staff: Staff, reference: string, raw: unknown, client?: Client) =>
   staffTransition(db, staff, reference, "fulfillment_started", async (_tx, o) => {
-    const { fulfillmentRef } = startSchema.parse(raw);
+    const input = startSchema.parse(raw);
     if (o.status !== "queued") throw stateError(o, "started");
-    if (!o.assignedTo) throw errors.conflict("Assign the order before starting fulfilment.");
-    return { set: { status: "in_progress", fulfillmentRef, fulfillmentMethod: "manual", startedAt: new Date() }, events: [{ type: "fulfillment_started", to: "in_progress", data: { fulfillmentRef, method: "manual", notify: "order.fulfillment_started" } }] };
+    const fulfillmentRef = input.fulfillmentRef || o.publicRef;
+    const assignedTo = o.assignedTo ?? staff.userId;
+    const data: Record<string, unknown> = { fulfillmentRef, method: "manual", notify: "order.fulfillment_started" };
+    const eta = etaOf(input.etaHours);
+    if (eta) data.eta = eta;
+    if (!o.assignedTo) {
+      // Assigned in the same step; the start event records who took it.
+      const [me] = await db.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, staff.userId)).limit(1);
+      data.assignee = me?.name || me?.email || "Staff";
+    }
+    const events: { type: string; to?: OrderStatus; data?: Record<string, unknown> }[] = [{ type: "fulfillment_started", to: "in_progress", data }];
+    return { set: { status: "in_progress", assignedTo, fulfillmentRef, fulfillmentMethod: "manual", startedAt: new Date() }, events };
   }, client);
 
-/** A factual progress note (no invented quantities or percentages). */
+/** A progress update: the real count delivered so far and/or a short message, both shown to the customer. */
 export const recordProgress = (db: Db, staff: Staff, reference: string, raw: unknown, client?: Client) =>
   staffTransition(db, staff, reference, "progress_recorded", async (_tx, o) => {
-    const { note, evidenceUrl } = progressSchema.parse(raw);
+    const { note, delivered, evidenceUrl, etaHours: hours } = progressSchema.parse(raw);
     checkText(note);
     checkUrl(evidenceUrl, "evidenceUrl");
     if (o.status !== "in_progress" && o.status !== "partial") throw stateError(o, "updated");
-    return { set: {}, events: [{ type: "progress", data: { note, evidenceUrl: evidenceUrl || null } }] };
+    if (delivered !== undefined && delivered > o.quantity) throw new AppError("VALIDATION_FAILED", `Delivered can't be more than the ${o.quantity.toLocaleString("en-US")} ordered.`, { details: { field: "delivered" } });
+    const data: Record<string, unknown> = { note: note || null, evidenceUrl: evidenceUrl || null };
+    if (delivered !== undefined) data.delivered = delivered;
+    if (note) data.customerMessage = note;
+    const eta = etaOf(hours);
+    if (eta) data.eta = eta;
+    return { set: {}, events: [{ type: "progress", data }] };
   }, client);
 
 /** Complete only with delivery evidence; revenue follows the configured policy. */
@@ -742,7 +821,8 @@ export const completeOrder = (db: Db, staff: Staff, reference: string, raw: unkn
     if (o.status !== "in_progress" && o.status !== "partial") throw stateError(o, "completed");
     if (!o.startedAt || !o.fulfillmentRef) throw errors.conflict("Record the fulfilment start before completing.");
     const set: Partial<typeof orders.$inferInsert> = { status: "completed", completedAt: new Date(), closedAt: new Date() };
-    const events: { type: string; to?: OrderStatus; data?: Record<string, unknown> }[] = [{ type: "completed", to: "completed", data: { evidenceNote: ev.evidenceNote, evidenceUrl: ev.evidenceUrl || null, checks: ev.checks, notify: "order.completed" } }];
+    const delivered = Math.min(ev.delivered ?? o.quantity, o.quantity);
+    const events: { type: string; to?: OrderStatus; data?: Record<string, unknown> }[] = [{ type: "completed", to: "completed", data: { evidenceNote: ev.evidenceNote, evidenceUrl: ev.evidenceUrl || null, checks: ev.checks, delivered, notify: "order.completed" } }];
     if (getEnv().REVENUE_RECOGNITION_POLICY === "on_completion") {
       const posted = await recognise(tx, o, staff.userId);
       set.revenueStatus = "recognized";

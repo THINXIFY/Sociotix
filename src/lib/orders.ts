@@ -16,21 +16,21 @@ export const ORDER_STATUS_META: Record<OrderStatus, { label: string; customerLab
     customerLabel: "Awaiting review",
     tone: "pending",
     customerExplain: "Our team checks every order before work starts.",
-    staffExplain: "Check the target, details and service fit, then approve, ask for information or reject.",
+    staffExplain: "Open the link and check the details. If everything's right, accept it (and start work right away if you can).",
   },
   queued: {
     label: "Approved",
     customerLabel: "Approved",
     tone: "active",
-    customerExplain: "Approved and ready for fulfilment.",
-    staffExplain: "Ready for fulfilment. Assign it and record the start with an internal reference.",
+    customerExplain: "Accepted. Our team will start on it shortly.",
+    staffExplain: "Accepted and waiting. Click Start work when your team begins; the customer sees it's in progress.",
   },
   in_progress: {
     label: "In progress",
     customerLabel: "In progress",
     tone: "active",
     customerExplain: "Our team is working on this order.",
-    staffExplain: "Record progress as it happens. Complete only with delivery evidence.",
+    staffExplain: "Post an update as delivery goes (how many so far), then mark it delivered when it's done.",
   },
   partial: {
     label: "Partially delivered",
@@ -116,5 +116,7 @@ export interface CustomerOrder {
   closedAt: string | null;
   canCancel: boolean;
   canUpdateDetails: boolean;
+  /** What the team recorded as delivered so far (null until they report a count). */
+  progress: { delivered: number | null; quantity: number; at: string | null; note: string | null; /** Estimated delivery time the team set (ISO). */ eta: string | null };
   events: OrderEventView[];
 }

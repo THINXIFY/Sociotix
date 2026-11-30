@@ -26,7 +26,7 @@ type Run = (db: Db, staff: { userId: string }, ref: string, body: unknown, clien
  * re-authentication. Unknown actions are 404.
  */
 const ACTIONS: Record<string, { run: Run; reauth: boolean }> = {
-  approve: { run: (db, s, r, _b, c) => approveOrder(db, s, r, c), reauth: false },
+  approve: { run: (db, s, r, b, c) => approveOrder(db, s, r, c, b), reauth: false },
   "request-info": { run: (db, s, r, b, c) => requestOrderInfo(db, s, r, b, c), reauth: false },
   assign: { run: (db, s, r, b, c) => assignOrder(db, s, r, b, c), reauth: false },
   start: { run: (db, s, r, b, c) => startFulfillment(db, s, r, b, c), reauth: false },
