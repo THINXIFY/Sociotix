@@ -62,6 +62,7 @@ import {
   useFavorites,
 } from "./demo-store";
 import { CryptoCheckoutDialog, type OrderRequest, useCryptoAvailability } from "./crypto-checkout";
+import { useMethodReadiness } from "./live-deposit";
 import { useLiveAccount } from "./live-account";
 import { CryptoIcon } from "./wallet-ui";
 import { FavoriteButton } from "./favorite-button";
@@ -195,6 +196,8 @@ interface InitialState {
   reorder: ReorderInfo | null;
   /** Opened from a Smart Order Assistant draft (AI-05): service and quantity pre-filled, nothing else. */
   aiDraft: boolean;
+  /** Back from adding funds for this order: the deposit to follow, and whether to place the order once it's credited. */
+  resume?: { deposit: string | null; autoPlace: boolean } | null;
 }
 
 type BrowseView = "browse" | "favorites";
@@ -266,7 +269,56 @@ function reorderState(orderId: string, orders: LocalOrder[]): InitialState {
   };
 }
 
+/* An order kept safe while the customer adds funds with NOWPayments (this browser only, for a day). */
+const PAY_DRAFT_KEY = "sv_order_pay_draft";
+interface PayDraft {
+  serviceId: string;
+  values: Values;
+  autoPlace: boolean;
+  deposit?: string;
+  at: number;
+}
+function readPayDraft(): PayDraft | null {
+  try {
+    const d = JSON.parse(localStorage.getItem(PAY_DRAFT_KEY) ?? "null") as PayDraft | null;
+    return d && typeof d.serviceId === "string" && Date.now() - d.at < 86_400_000 ? d : null;
+  } catch {
+    return null;
+  }
+}
+function savePayDraft(d: PayDraft) {
+  try {
+    localStorage.setItem(PAY_DRAFT_KEY, JSON.stringify(d));
+  } catch {
+    /* storage unavailable: the order just won't be restored */
+  }
+}
+function clearPayDraft() {
+  try {
+    localStorage.removeItem(PAY_DRAFT_KEY);
+  } catch {
+    /* nothing to clear */
+  }
+}
+
 function initialState(params: URLSearchParams, orders: LocalOrder[]): InitialState {
+  // Back from paying with NOWPayments: the same order, on Review.
+  if (params.get("resume")) {
+    const draft = readPayDraft();
+    const service = draft ? SERVICE_BY_ID[draft.serviceId] : null;
+    if (draft && service) {
+      const ref = params.get("deposit");
+      return {
+        ...BLANK,
+        step: 3,
+        platformId: service.platformId,
+        serviceId: service.id,
+        values: draft.values,
+        touched: Object.fromEntries(Object.keys(draft.values).map((id) => [id, true])),
+        resume: { deposit: ref && /^DEP-[A-Z0-9]{4,20}$/.test(ref) ? ref : (draft.deposit ?? null), autoPlace: draft.autoPlace },
+      };
+    }
+  }
   const reorder = params.get("reorder");
   if (reorder) return reorderState(reorder, orders);
   const service = SERVICE_BY_ID[params.get("service") ?? ""];
@@ -319,10 +371,10 @@ export function NewOrder() {
   usePublishedPrices();
   const params = useSearchParams();
   const hydrated = useHydrated();
-  const key = ["service", "platform", "reorder", "view", "quantity"].map((k) => params.get(k) ?? "").join("|");
+  const key = ["service", "platform", "reorder", "view", "quantity", "resume", "deposit"].map((k) => params.get(k) ?? "").join("|");
   // A reorder (its past orders and edits) and the Favorites tab are made of data kept in this browser, so only they wait for it.
   // Everything else renders on the server and at first paint; favorites and recent services fill in once the browser's copy is read.
-  if ((params.get("reorder") || params.get("view") === "favorites") && !hydrated) return <NewOrderSkeleton />;
+  if ((params.get("reorder") || params.get("view") === "favorites" || params.get("resume")) && !hydrated) return <NewOrderSkeleton />;
   // A new preselection (e.g. picked from the top-bar search) starts a fresh order.
   return <OrderFlow key={key} params={params} />;
 }
@@ -419,7 +471,7 @@ function OrderFlow({ params }: { params: URLSearchParams }) {
   const [placing, setPlacing] = React.useState(false);
   const [placeError, setPlaceError] = React.useState<string | null>(null);
   const placeOrder = async () => {
-    if (!service || placing) return;
+    if (!service) return;
     const body = orderRequestOf(service, values);
     // One key per exact order: a double click or retry can't charge twice.
     const sig = JSON.stringify(body);
@@ -432,6 +484,7 @@ function OrderFlow({ params }: { params: URLSearchParams }) {
     setPlaceError(null);
     try {
       const res = await api<{ order: { reference: string } }>("/api/account/orders", { method: "POST", headers: { "idempotency-key": k }, body: JSON.stringify(body) });
+      clearPayDraft();
       void liveAccount?.refreshWallet();
       router.push(`/dashboard/orders?order=${encodeURIComponent(res.order.reference)}&placed=1`);
     } catch (e) {
@@ -440,8 +493,93 @@ function OrderFlow({ params }: { params: URLSearchParams }) {
     }
   };
 
+  // Short of balance: add funds with NOWPayments (at least the $10 minimum), keeping this order safe meanwhile.
+  const methods = useMethodReadiness(Boolean(liveAccount));
+  const nowpayOn = Boolean(methods.methods?.some((m) => m.id === "nowpayments" && m.acceptingRequests));
+  const shortCents = totalCents !== null ? Math.max(0, totalCents - availableCents) : 0;
+  const topUpCents = shortCents > 0 ? Math.max(1_000, Math.ceil(shortCents / 100) * 100) : 0;
+  const [autoPlace, setAutoPlace] = React.useState(initial.resume?.autoPlace ?? true);
+  const topUpKeys = React.useRef(new Map<number, string>());
+  const [startingTopUp, setStartingTopUp] = React.useState(false);
+  const [topUpError, setTopUpError] = React.useState<string | null>(null);
+  const startTopUp = async () => {
+    if (!service || !topUpCents || startingTopUp) return;
+    let k = topUpKeys.current.get(topUpCents);
+    if (!k) {
+      k = crypto.randomUUID().replace(/-/g, "");
+      topUpKeys.current.set(topUpCents, k);
+    }
+    setStartingTopUp(true);
+    setTopUpError(null);
+    savePayDraft({ serviceId: service.id, values, autoPlace, at: Date.now() });
+    try {
+      const res = await api<{ reference: string; payUrl: string }>("/api/account/deposits/nowpayments", { method: "POST", headers: { "idempotency-key": k }, body: JSON.stringify({ amountCents: topUpCents, returnTo: "order" }) });
+      savePayDraft({ serviceId: service.id, values, autoPlace, deposit: res.reference, at: Date.now() });
+      window.location.assign(res.payUrl);
+    } catch (e) {
+      setTopUpError(e instanceof Error ? e.message : "The checkout couldn't be opened. Please try again.");
+      setStartingTopUp(false);
+    }
+  };
+
+  // Back from NOWPayments: follow the deposit; once it's credited, place the order (if the customer asked) or let them.
+  const resumeRef = initial.resume?.deposit ?? null;
+  const [resumeDeposit, setResumeDeposit] = React.useState<{ status: string; payUrl: string | null; reason: string | null } | null>(null);
+  const autoPlaced = React.useRef(false);
+  // The latest order and choice, for the payment check that runs outside render.
+  const placeRef = React.useRef(placeOrder);
+  const autoRef = React.useRef(autoPlace);
+  React.useEffect(() => {
+    placeRef.current = placeOrder;
+    autoRef.current = autoPlace;
+  });
+  React.useEffect(() => {
+    if (!resumeRef || !liveAccount) return;
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = async () => {
+      try {
+        const { deposit: d } = await api<{ deposit: { status: string; payUrl?: string | null; statusReason: string | null } }>(`/api/account/deposits/${resumeRef}`);
+        if (stop) return;
+        setResumeDeposit({ status: d.status, payUrl: d.payUrl ?? null, reason: d.statusReason });
+        if (d.status === "credited") {
+          await liveAccount.refreshWallet();
+          return;
+        }
+        if (["created", "awaiting_payment", "settling", "settled", "under_review"].includes(d.status)) timer = setTimeout(load, 8_000);
+      } catch {
+        if (!stop) timer = setTimeout(load, 15_000);
+      }
+    };
+    void load();
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [resumeRef, liveAccount]);
+
+  // Place the order by itself once the top-up is credited AND the refreshed balance covers it (if the customer asked).
+  const credited = resumeDeposit?.status === "credited";
+  const covered = totalCents !== null && availableCents >= totalCents;
+  React.useEffect(() => {
+    if (!credited || !covered || !autoRef.current || autoPlaced.current) return;
+    autoPlaced.current = true;
+    queueMicrotask(() => void placeRef.current());
+  }, [credited, covered]);
+
   const ctx: FlowContext = {
     crypto: { state: cryptoState, ready: cryptoReady, open: cryptoOpen, setOpen: setCryptoOpen },
+    pay: {
+      nowpayOn,
+      shortCents,
+      topUpCents,
+      autoPlace,
+      setAutoPlace,
+      start: startTopUp,
+      starting: startingTopUp,
+      error: topUpError,
+      resume: resumeRef ? { reference: resumeRef, status: resumeDeposit?.status ?? null, payUrl: resumeDeposit?.payUrl ?? null, reason: resumeDeposit?.reason ?? null } : null,
+    },
     balance: {
       live: Boolean(liveAccount),
       checkoutOpen,
@@ -558,6 +696,18 @@ interface FlowContext {
   initialView: BrowseView;
   /** PAY-CRYPTO: paying for this order with crypto (live mode, when crypto payments and ordering are both open). */
   crypto: { state: ReturnType<typeof useCryptoAvailability>; ready: boolean; open: boolean; setOpen: (open: boolean) => void };
+  /** Topping up with NOWPayments for this order, and following that payment after the customer comes back. */
+  pay: {
+    nowpayOn: boolean;
+    shortCents: number;
+    topUpCents: number;
+    autoPlace: boolean;
+    setAutoPlace: (v: boolean) => void;
+    start: () => void;
+    starting: boolean;
+    error: string | null;
+    resume: { reference: string; status: string | null; payUrl: string | null; reason: string | null } | null;
+  };
   /** Paying from the wallet balance once checkout is open (live mode). */
   balance: { live: boolean; checkoutOpen: boolean; availableCents: number; totalCents: number | null; enough: boolean; place: () => void; placing: boolean; error: string | null };
 }
@@ -1755,8 +1905,11 @@ function ReviewStep({ ctx, service }: StepProps & { service: Service }) {
           </h3>
           <PriceRows service={service} values={ctx.values} hideAmount className="mt-2.5" />
         </section>
-        {live && ctx.balance.checkoutOpen && service.price ? <BalancePayPanel ctx={ctx} /> : null}
-        {live ? <CryptoPayPanel service={service} values={ctx.values} crypto={ctx.crypto} /> : null}
+        {live && ctx.balance.checkoutOpen && ctx.balance.totalCents !== null ? (
+          <PayPanel ctx={ctx} service={service} />
+        ) : live ? (
+          <CryptoPayPanel service={service} values={ctx.values} crypto={ctx.crypto} />
+        ) : null}
       </Panel>
 
       {/* One consolidated notice: checkout status first, then what to know about the service */}
@@ -1799,37 +1952,127 @@ function orderRequestOf(service: Service, values: Values): OrderRequest {
   return { serviceId: service.id, quantity: parseNumber(values.quantity ?? "") || 0, link: (values.link ?? "").trim(), details };
 }
 
-/** Pay for the order from the wallet balance: the main way to order once checkout is open. */
-function BalancePayPanel({ ctx }: { ctx: FlowContext }) {
-  const b = ctx.balance;
-  const short = b.totalCents !== null ? Math.max(0, b.totalCents - b.availableCents) : 0;
+/** Where a NOWPayments top-up for this order stands, after the customer comes back. */
+function TopUpStatus({ ctx }: { ctx: FlowContext }) {
+  const r = ctx.pay.resume;
+  if (!r || !r.status) return r ? <p className="flex items-center gap-2 text-sm text-muted-foreground"><Clock3 className="size-4 animate-pulse" aria-hidden /> Checking your payment…</p> : null;
+  const map: Record<string, { tone: "wait" | "ok" | "bad"; title: string; body: string }> = {
+    created: { tone: "wait", title: "Waiting for your payment", body: "Finish paying on the NOWPayments page. This updates by itself." },
+    awaiting_payment: { tone: "wait", title: "Waiting for your payment", body: "If you've paid, the network can take a few minutes to confirm it. This updates by itself." },
+    settling: { tone: "wait", title: "Payment received, confirming", body: "The blockchain is confirming your payment. Usually a few minutes." },
+    settled: { tone: "wait", title: "Payment confirmed", body: "Adding it to your balance…" },
+    under_review: { tone: "wait", title: "Payment received, our team is checking it", body: r.reason ?? "You'll be able to place the order as soon as it's added." },
+    credited: { tone: "ok", title: "Funds added to your balance", body: ctx.balance.placing ? "Placing your order…" : ctx.balance.enough ? "You can place your order now." : "Your balance updated." },
+    expired: { tone: "bad", title: "The payment window closed", body: "No payment arrived in time. You can start a new payment below." },
+    failed: { tone: "bad", title: "The payment didn't complete", body: r.reason ?? "Nothing was charged. You can try again below." },
+    rejected: { tone: "bad", title: "The payment wasn't accepted", body: r.reason ?? "Contact support if you were charged." },
+  };
+  const m = map[r.status] ?? map.awaiting_payment!;
   return (
-    <section className="border-t px-4 py-4 sm:px-6" aria-labelledby="balance-pay-title">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h3 id="balance-pay-title" className="font-semibold">
-            Pay from your balance
-          </h3>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            {b.enough
-              ? `You have ${formatCents(b.availableCents)}. After this order: ${formatCents(b.availableCents - (b.totalCents ?? 0))}.`
-              : `You have ${formatCents(b.availableCents)}. Add ${formatCents(short)} more to place this order.`}
-          </p>
-        </div>
-        {b.enough ? (
-          <button type="button" onClick={b.place} disabled={b.placing} className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold whitespace-nowrap text-primary-foreground hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-primary/35 focus-visible:outline-none disabled:opacity-60 sm:w-auto">
-            <CircleCheck className="size-4" aria-hidden /> {b.placing ? "Placing order…" : `Place order · ${formatCents(b.totalCents ?? 0)}`}
-          </button>
-        ) : (
-          <Link href={`/dashboard/add-funds?amount=${Math.max(10, Math.ceil(short / 100))}`} className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold whitespace-nowrap text-primary-foreground hover:bg-primary/90 sm:w-auto">
-            Add {formatCents(short)} to balance
-          </Link>
-        )}
+    <div role="status" className={cn("flex items-start gap-3 rounded-xl border p-3.5", m.tone === "ok" ? "border-ok/30 bg-ok-soft/50" : m.tone === "bad" ? "border-destructive/30 bg-destructive/5" : "border-primary/25 bg-secondary/40")}>
+      <span className={cn("grid size-9 shrink-0 place-items-center rounded-full", m.tone === "ok" ? "bg-ok-soft text-ok" : m.tone === "bad" ? "bg-destructive/10 text-destructive" : "bg-primary/10 text-primary")} aria-hidden>
+        {m.tone === "ok" ? <CircleCheck className="size-5" /> : m.tone === "bad" ? <CircleAlert className="size-5" /> : <Clock3 className="size-5 animate-pulse motion-reduce:animate-none" />}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold">{m.title}</p>
+        <p className="text-sm text-muted-foreground">{m.body}</p>
       </div>
+      {r.status === "awaiting_payment" && r.payUrl ? (
+        <a href={r.payUrl} className="inline-flex h-9 shrink-0 items-center rounded-full border bg-card px-3 text-xs font-semibold hover:bg-muted">
+          Open checkout
+        </a>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * How to pay for this order, once checkout is open: from the balance when it covers the total; otherwise one clear
+ * "Add $X & place order" through NOWPayments (the order is kept safe meanwhile), with manual crypto tucked away.
+ */
+function PayPanel({ ctx, service }: { ctx: FlowContext; service: Service }) {
+  const b = ctx.balance;
+  const pay = ctx.pay;
+  const total = b.totalCents ?? 0;
+  const waiting = Boolean(pay.resume && pay.resume.status && !["credited", "expired", "failed", "rejected", "cancelled"].includes(pay.resume.status));
+  const leftover = pay.topUpCents - pay.shortCents;
+  const btn = "inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary px-6 text-[0.95rem] font-semibold whitespace-nowrap text-primary-foreground shadow-[0_10px_28px_-14px_rgb(112_71_235/0.8)] hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-primary/35 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto";
+
+  return (
+    <section className="space-y-3.5 border-t px-4 py-4 sm:px-6 sm:py-5" aria-labelledby="pay-title">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 id="pay-title" className="font-heading text-base font-bold">
+          {b.enough ? "Pay from your balance" : "Pay for this order"}
+        </h3>
+        <p className="text-sm text-muted-foreground tabular-nums">
+          Balance <b className="text-foreground">{formatCents(b.availableCents)}</b> · Order <b className="text-foreground">{formatCents(total)}</b>
+        </p>
+      </div>
+
+      <TopUpStatus ctx={ctx} />
+
+      {b.enough ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted-foreground">After this order: {formatCents(b.availableCents - total)} left.</p>
+          <button type="button" onClick={b.place} disabled={b.placing} className={btn}>
+            <CircleCheck className="size-4" aria-hidden /> {b.placing ? "Placing order…" : `Place order · ${formatCents(total)}`}
+          </button>
+        </div>
+      ) : waiting ? null : pay.nowpayOn && pay.topUpCents <= 500_000 ? (
+        <div className="rounded-2xl border border-primary/30 bg-gradient-to-br from-primary/[0.06] to-transparent p-4 dark:from-primary/15">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="flex -space-x-2" aria-hidden>
+              {["USDT", "BTC", "ETH", "BNB"].map((a) => (
+                <CryptoIcon key={a} symbol={a} className="size-8 rounded-full ring-2 ring-card" />
+              ))}
+            </span>
+            <p className="min-w-0 flex-1 text-sm">
+              <span className="font-semibold">Add {formatCents(pay.topUpCents)} with crypto</span>
+              <span className="block text-muted-foreground">
+                Instant checkout: USDT, BTC, ETH, BNB and more.{leftover > 0 ? ` ${formatCents(leftover)} stays in your balance${pay.topUpCents === 1_000 ? " ($10 minimum top-up)" : ""}.` : ""}
+              </span>
+            </p>
+          </div>
+          <label className="mt-3 flex cursor-pointer items-start gap-2.5 text-sm">
+            <input type="checkbox" checked={pay.autoPlace} onChange={(e) => pay.setAutoPlace(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]" />
+            <span>Place my order automatically when the payment is confirmed</span>
+          </label>
+          <button type="button" onClick={pay.start} disabled={pay.starting} className={cn(btn, "mt-3.5 sm:w-full")}>
+            {pay.starting ? "Opening secure checkout…" : pay.autoPlace ? `Add ${formatCents(pay.topUpCents)} & place order` : `Add ${formatCents(pay.topUpCents)} to my balance`}
+            {pay.starting ? null : <ArrowRight className="size-4 rtl:-scale-x-100" aria-hidden />}
+          </button>
+          <p className="mt-2 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
+            <ShieldCheck className="size-3.5 shrink-0" aria-hidden /> Your order is kept while you pay. You&apos;ll come back here.
+          </p>
+          {pay.error ? (
+            <p role="alert" className="mt-3 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm">
+              {pay.error}
+            </p>
+          ) : null}
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4">
+          <p className="text-sm text-muted-foreground">Add {formatCents(Math.max(pay.shortCents, 1_000))} or more to your balance, then come back to place this order.</p>
+          <Link href="/dashboard/add-funds" className={btn}>
+            Add funds
+          </Link>
+        </div>
+      )}
+
       {b.error ? (
-        <p role="alert" className="mt-3 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm">
+        <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm">
           {b.error}
         </p>
+      ) : null}
+
+      {!b.enough && ctx.crypto.ready ? (
+        <details className="group rounded-xl border">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3.5 py-2.5 text-sm font-semibold text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+            Other ways to pay
+            <ArrowRight className="size-4 transition-transform group-open:rotate-90" aria-hidden />
+          </summary>
+          <CryptoPayPanel service={service} values={ctx.values} crypto={ctx.crypto} />
+        </details>
       ) : null}
     </section>
   );
@@ -1848,9 +2091,9 @@ function CryptoPayPanel({ service, values, crypto }: { service: Service; values:
         </div>
         <div className="min-w-0">
           <h3 id="crypto-pay-title" className="font-semibold">
-            Pay with crypto
+            Send crypto to our wallet
           </h3>
-          <p className="mt-0.5 text-sm text-muted-foreground">{ready ? "USDT, BTC, ETH or BNB. Your order starts as soon as we confirm the payment." : reason}</p>
+          <p className="mt-0.5 text-sm text-muted-foreground">{ready ? "Pay this order directly from your wallet (USDT, BTC, ETH or BNB), then submit the transaction ID. Our team confirms it." : reason}</p>
         </div>
         <button
           type="button"
@@ -1858,7 +2101,7 @@ function CryptoPayPanel({ service, values, crypto }: { service: Service; values:
           disabled={!ready}
           className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold whitespace-nowrap text-primary-foreground hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-primary/35 focus-visible:outline-none disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground sm:w-auto"
         >
-          <Lock className="size-4" aria-hidden /> Pay with crypto
+          <Lock className="size-4" aria-hidden /> Pay manually
         </button>
       </div>
       {ready ? <CryptoCheckoutDialog open={crypto.open} onOpenChange={crypto.setOpen} order={orderRequestOf(service, values)} orderLabel={service.name} amountCents={orderCents(service, values) ?? undefined} /> : null}
@@ -1920,6 +2163,8 @@ function actionState(ctx: FlowContext) {
       return { disabled: false, hint: null };
     default:
       if (ctx.balance.checkoutOpen && ctx.service?.price && ctx.balance.enough) return { disabled: false, hint: "Paid from your balance" };
+      if (ctx.pay.resume && ctx.pay.resume.status && !["credited", "expired", "failed", "rejected", "cancelled"].includes(ctx.pay.resume.status)) return { disabled: true, hint: "Waiting for your payment to be confirmed…" };
+      if (ctx.balance.checkoutOpen && ctx.service?.price && ctx.pay.nowpayOn && ctx.pay.topUpCents && ctx.pay.topUpCents <= 500_000) return { disabled: false, hint: `Pay with crypto · ${formatCents(ctx.pay.topUpCents - ctx.pay.shortCents)} stays in your balance` };
       if (ctx.crypto.ready && ctx.service?.price) return { disabled: false, hint: "Pay with USDT, BTC, ETH or BNB" };
       if (ctx.balance.checkoutOpen && ctx.service?.price) return { disabled: true, hint: "Add funds to your balance to place this order." };
       return {
@@ -1933,12 +2178,14 @@ function PrimaryAction({ ctx, compact, className }: { ctx: FlowContext; compact?
   const { disabled } = actionState(ctx);
   const review = ctx.step === 3;
   const payBalance = review && ctx.balance.checkoutOpen && Boolean(ctx.service?.price) && ctx.balance.enough;
-  const payCrypto = review && !payBalance && ctx.crypto.ready;
+  const { disabled: off } = actionState(ctx);
+  const topUp = review && !payBalance && !off && ctx.balance.checkoutOpen && ctx.pay.nowpayOn && ctx.pay.topUpCents > 0;
+  const payCrypto = review && !payBalance && !topUp && ctx.crypto.ready;
   return (
     <button
       type="button"
-      onClick={payBalance ? ctx.balance.place : payCrypto ? () => ctx.crypto.setOpen(true) : ctx.next}
-      disabled={disabled || (payBalance && ctx.balance.placing)}
+      onClick={payBalance ? ctx.balance.place : topUp ? ctx.pay.start : payCrypto ? () => ctx.crypto.setOpen(true) : ctx.next}
+      disabled={disabled || (payBalance && ctx.balance.placing) || (topUp && ctx.pay.starting)}
       aria-disabled={disabled}
       className={cn(
         "inline-flex h-12 items-center justify-center gap-2 rounded-full bg-primary px-6 text-[0.95rem] font-semibold whitespace-nowrap text-primary-foreground shadow-[0_10px_28px_-14px_rgb(112_71_235/0.8)] transition-[background-color,translate] hover:-translate-y-px hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-primary/35 focus-visible:outline-none active:translate-y-0 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none disabled:hover:translate-y-0 motion-reduce:hover:translate-y-0",
@@ -1946,7 +2193,7 @@ function PrimaryAction({ ctx, compact, className }: { ctx: FlowContext; compact?
       )}
     >
       {review ? <Lock className="size-4" aria-hidden /> : null}
-      {payBalance ? (ctx.balance.placing ? "Placing…" : "Place order") : payCrypto ? "Pay with crypto" : (compact ? COMPACT_LABEL : ACTION_LABEL)[ctx.step]}
+      {payBalance ? (ctx.balance.placing ? "Placing…" : "Place order") : topUp ? (ctx.pay.starting ? "Opening…" : `Add ${formatCents(ctx.pay.topUpCents)} & pay`) : payCrypto ? "Pay with crypto" : (compact ? COMPACT_LABEL : ACTION_LABEL)[ctx.step]}
       {review ? null : <ArrowRight className="size-4 rtl:-scale-x-100" aria-hidden />}
     </button>
   );

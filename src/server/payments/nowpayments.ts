@@ -207,6 +207,8 @@ export function signIpn(body: Record<string, unknown>, secret: string) {
 export const startSchema = z
   .object({
     amountCents: z.number().int("Enter whole cents.").min(DEPOSIT_LIMITS_CENTS.min, "The minimum deposit is $10.00.").max(DEPOSIT_LIMITS_CENTS.max, "The maximum deposit is $5,000.00."),
+    /** Where NOWPayments sends the customer back: Add Funds, or the order they were paying for. */
+    returnTo: z.enum(["add-funds", "order"]).optional().default("add-funds"),
   })
   .strict();
 
@@ -264,8 +266,8 @@ export async function startNowpaymentsDeposit(db: Db, actor: Actor, raw: unknown
         order_id: deposit.publicRef,
         order_description: `Sociotix balance top-up ${deposit.publicRef}`,
         ipn_callback_url: `${env.APP_URL}/api/payments/webhooks/nowpayments`,
-        success_url: `${env.APP_URL}/dashboard/add-funds?deposit=${deposit.publicRef}&paid=1`,
-        cancel_url: `${env.APP_URL}/dashboard/add-funds?deposit=${deposit.publicRef}`,
+        success_url: input.returnTo === "order" ? `${env.APP_URL}/dashboard/new-order?resume=1&deposit=${deposit.publicRef}` : `${env.APP_URL}/dashboard/add-funds?deposit=${deposit.publicRef}&paid=1`,
+        cancel_url: input.returnTo === "order" ? `${env.APP_URL}/dashboard/new-order?resume=1&deposit=${deposit.publicRef}` : `${env.APP_URL}/dashboard/add-funds?deposit=${deposit.publicRef}`,
         is_fixed_rate: true,
         is_fee_paid_by_user: true,
       },
