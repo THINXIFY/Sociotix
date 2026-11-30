@@ -10,6 +10,8 @@ import {
   Check,
   CircleAlert,
   CircleCheck,
+  ClipboardPaste,
+  Info,
   Clock3,
   Compass,
   Heart,
@@ -30,7 +32,6 @@ import { OrderPromise } from "@/components/site/trust";
 import { formatCents, orderTotalCents } from "@/lib/money";
 import { priceMicros, usePublishedPrices } from "@/lib/published-prices";
 import {
-  CATALOG_TOTALS,
   CATEGORY_DELIVERY,
   CATEGORY_FIELDS,
   CATEGORY_META,
@@ -49,7 +50,7 @@ import {
 } from "@/lib/catalog";
 import { count, DEMO_WALLET, money, usd } from "@/lib/demo-account";
 import { formatPrice as formatCatalogPrice, useDisplay } from "@/lib/i18n";
-import { isForeignHost, parseLink } from "@/lib/links";
+import { isForeignHost, LINK_HOSTS, parseLink } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import {
   clearReorderDraft,
@@ -72,8 +73,10 @@ import { Select } from "@/components/ui/select";
 /*  Steps, validation & pricing                                               */
 /* -------------------------------------------------------------------------- */
 
-const STEPS = ["Platform", "Service", "Configure", "Review"] as const;
 type Step = 0 | 1 | 2 | 3;
+/** What customers see: platform and service are picked on one screen, so there are three steps. */
+const VISIBLE_STEPS = ["Choose service", "Details", "Review"] as const;
+const visibleOf = (s: Step) => (s <= 1 ? 0 : s - 1);
 type Values = Record<string, string>;
 
 const PASSWORD_HINT = /\b(password|passcode|pwd|login code|2fa code)\b/i;
@@ -89,8 +92,14 @@ function fieldError(field: OrderField, raw: string | undefined, service: Service
     return `${field.label} is required.`;
   }
   switch (field.kind) {
-    case "link":
-      return parseLink(value) ? null : "Enter a full link, like https://…";
+    case "link": {
+      const url = parseLink(value);
+      if (!url) return "Enter a full link, like https://…";
+      // On a known social platform, the bare site (e.g. https://facebook.com) isn't a page, profile or post.
+      if (LINK_HOSTS[service.platformId] && !isForeignHost(url, service.platformId) && url.pathname.replace(/\/+$/, "") === "" && !url.search)
+        return "Add the full link to your page, profile or post, not just the website.";
+      return null;
+    }
     case "quantity": {
       const n = parseNumber(value);
       if (!/^[\d,\s]+$/.test(value) || !Number.isInteger(n) || n <= 0) return "Enter a whole number above zero.";
@@ -447,15 +456,13 @@ function OrderFlow({ params }: { params: URLSearchParams }) {
             <h1 className="font-heading text-[1.6rem] leading-tight font-extrabold tracking-tight sm:text-[1.9rem]">New Order</h1>
             <TourHelpButton tour="new-order" />
           </div>
+          <p className="mt-0.5 text-sm text-muted-foreground">Pick a service, add your link, and check out. It takes about a minute.</p>
         </div>
-        <p className="text-sm text-muted-foreground">
-          {CATALOG_TOTALS.services} services across {CATALOG_TOTALS.platforms} platforms
-        </p>
       </header>
 
       <Stepper ctx={ctx} reachable={reachable} />
 
-      <div className="mt-4 grid grid-cols-1 items-start gap-5 sm:mt-5 xl:grid-cols-[minmax(0,1fr)_21rem] xl:gap-6">
+      <div className={cn("mt-4 grid grid-cols-1 items-start gap-5 sm:mt-5 xl:gap-6", step >= 2 && "xl:grid-cols-[minmax(0,1fr)_21rem]")}>
         <section aria-labelledby="step-title" className="min-w-0">
           {reorder ? <ReorderBanner ctx={ctx} reorder={reorder} onStartFresh={startFresh} /> : null}
           {initial.aiDraft && serviceId === initial.serviceId ? <AiDraftNotice /> : null}
@@ -474,15 +481,18 @@ function OrderFlow({ params }: { params: URLSearchParams }) {
             </motion.div>
           </AnimatePresence>
           {/* Phones and tablets: the summary card (and its promise) is hidden, so show the promise under the step. */}
-          <OrderPromise className="mt-5 xl:hidden" />
+          {step === 3 ? <OrderPromise className="mt-4 px-1 xl:hidden" /> : null}
         </section>
 
-        <aside className="sticky top-20 hidden xl:block" aria-label="Order summary">
-          <SummaryCard ctx={ctx} />
-        </aside>
+        {step >= 2 ? (
+          <aside className="sticky top-20 hidden xl:block" aria-label="Order summary">
+            <SummaryCard ctx={ctx} />
+          </aside>
+        ) : null}
       </div>
 
-      <MobileActionBar ctx={ctx} />
+      {/* Choosing is one tap, so the bar appears once there's something to continue with. */}
+      {step >= 2 ? <MobileActionBar ctx={ctx} /> : null}
     </div>
     </>
   );
@@ -611,83 +621,48 @@ function ReorderBanner({ ctx, reorder, onStartFresh }: { ctx: FlowContext; reord
 /* -------------------------------------------------------------------------- */
 
 function Stepper({ ctx, reachable }: { ctx: FlowContext; reachable: (s: Step) => boolean }) {
-  const detail = [ctx.platform?.name, ctx.service?.name, ctx.formValid ? "Details added" : null, null];
-  const stepLabel = (i: number) => {
-    const state = i < ctx.step ? ", completed" : i === ctx.step ? ", current step" : "";
-    return `Step ${i + 1}: ${STEPS[i]}${state}`;
-  };
+  const current = visibleOf(ctx.step);
+  // Each visible step and the internal step it opens.
+  const target = (v: number): Step => (v === 0 ? (ctx.platform ? 1 : 0) : ((v + 1) as Step));
+  const detail = [ctx.service?.name ?? ctx.platform?.name ?? null, ctx.formValid ? "Details added" : null, null];
+  const stepLabel = (v: number) => `Step ${v + 1}: ${VISIBLE_STEPS[v]}${v < current ? ", completed" : v === current ? ", current step" : ""}`;
 
   return (
     <nav aria-label="Order progress" className="mt-4 sm:mt-5">
-      {/* Phones: the current step named above a segmented bar */}
-      <div className="rounded-2xl border bg-card px-3.5 pt-3 pb-1.5 shadow-soft sm:hidden">
-        <div className="flex items-baseline justify-between gap-3">
-          <p className="min-w-0 truncate text-sm">
-            <span className="font-semibold">{STEPS[ctx.step]}</span>
-            {ctx.step > 0 && detail[ctx.step - 1] ? <span className="text-muted-foreground"> · {detail[ctx.step - 1]}</span> : null}
-          </p>
-          <p className="shrink-0 text-xs font-medium text-muted-foreground tabular-nums">
-            {ctx.step + 1} / {STEPS.length}
-          </p>
-        </div>
-        <ol className="mt-1 grid grid-cols-4 gap-1.5">
-          {STEPS.map((label, i) => {
-            const s = i as Step;
-            const canGo = ctx.step !== s && reachable(s);
-            return (
-              <li key={label}>
-                <button
-                  type="button"
-                  onClick={() => ctx.goTo(s)}
-                  disabled={!canGo}
-                  aria-current={ctx.step === s ? "step" : undefined}
-                  aria-label={stepLabel(i)}
-                  className="block w-full rounded-full py-2.5 focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none disabled:cursor-default"
-                >
-                  <span className={cn("block h-1.5 rounded-full transition-colors duration-300", i <= ctx.step ? "bg-primary" : "bg-border")} />
-                </button>
-              </li>
-            );
-          })}
-        </ol>
-      </div>
-
-      {/* Tablet & desktop: four labelled segments, each showing what was chosen */}
-      <ol className="hidden grid-cols-4 gap-1 rounded-2xl border bg-card p-1.5 shadow-soft sm:grid">
-        {STEPS.map((label, i) => {
-          const s = i as Step;
-          const current = ctx.step === s;
-          const done = ctx.step > s;
-          const canGo = !current && reachable(s);
-          const sub = done ? detail[i] : current ? "In progress" : reachable(s) ? "Ready" : "Not started";
+      <ol className="grid grid-cols-3 gap-1 rounded-2xl border bg-card p-1.5 shadow-soft">
+        {VISIBLE_STEPS.map((label, v) => {
+          const on = v === current;
+          const done = v < current;
+          const canGo = !on && reachable(target(v));
           return (
             <li key={label} className="min-w-0">
               <button
                 type="button"
-                onClick={() => ctx.goTo(s)}
+                onClick={() => ctx.goTo(target(v))}
                 disabled={!canGo}
-                aria-current={current ? "step" : undefined}
+                aria-current={on ? "step" : undefined}
+                aria-label={stepLabel(v)}
                 className={cn(
-                  "flex w-full min-w-0 items-center gap-2.5 rounded-xl px-2.5 py-2 text-start transition-colors focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none lg:px-3",
-                  current && "bg-secondary/70 dark:bg-secondary/40",
+                  "flex w-full min-w-0 flex-col items-center gap-1 rounded-xl px-1.5 py-2 text-center transition-colors focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none sm:flex-row sm:gap-2.5 sm:px-3 sm:text-start",
+                  on && "bg-secondary/70 dark:bg-secondary/40",
                   canGo ? "hover:bg-muted" : "cursor-default",
                 )}
               >
                 <span
                   className={cn(
                     "grid size-7 shrink-0 place-items-center rounded-full text-[0.78rem] font-bold tabular-nums transition-colors duration-300",
-                    current && "bg-primary text-primary-foreground",
+                    on && "bg-primary text-primary-foreground",
                     done && "bg-primary/12 text-primary dark:bg-primary/25",
-                    !current && !done && "border bg-card text-muted-foreground",
+                    !on && !done && "border bg-card text-muted-foreground",
                   )}
+                  aria-hidden
                 >
-                  {done ? <Check className="size-3.5" strokeWidth={3} aria-hidden /> : i + 1}
+                  {done ? <Check className="size-3.5" strokeWidth={3} /> : v + 1}
                 </span>
-                <span className="min-w-0">
-                  <span className={cn("block text-sm leading-tight font-semibold", !current && !done && "text-muted-foreground")}>{label}</span>
-                  <span className="block truncate text-[0.72rem] leading-tight text-muted-foreground">{sub}</span>
+                <span className="w-full min-w-0" aria-hidden>
+                  <span className={cn("block truncate text-xs leading-tight font-semibold sm:text-sm", !on && !done && "text-muted-foreground")}>{label}</span>
+                  <span className="hidden truncate text-[0.72rem] leading-tight text-muted-foreground sm:block">{done ? detail[v] : on ? "In progress" : "Next"}</span>
                 </span>
-                {current || done ? <span className="sr-only">{current ? ", current step" : ", completed"}</span> : null}
               </button>
             </li>
           );
@@ -816,38 +791,6 @@ const chipClass =
   "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border bg-card px-3.5 text-sm font-medium whitespace-nowrap transition-colors hover:border-foreground/25 focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none sm:h-9";
 const chipOnClass = "border-foreground bg-foreground text-background hover:border-foreground";
 
-/** Two-way switch (All / Favorites) styled as one segmented control. */
-function Segmented<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: { value: T; label: React.ReactNode }[];
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div role="group" aria-label={label} className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl bg-muted p-1">
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          aria-pressed={value === o.value}
-          onClick={() => onChange(o.value)}
-          className={cn(
-            "inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none",
-            value === o.value ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 /* -------------------------------------------------------------------------- */
 /*  Step 1 · Platform                                                         */
 /* -------------------------------------------------------------------------- */
@@ -965,36 +908,22 @@ function PlatformStep({ ctx }: StepProps) {
 
   return (
     <Panel className="@container p-4 sm:p-6">
-      <StepHeading ctx={ctx} title="Choose a platform" description="Where would you like to grow? Pick a platform, or search for a service." action={<FinderLink />} />
+      <StepHeading ctx={ctx} title="What would you like to grow?" description="Tap a platform, or search for any service." action={<FinderLink />} />
 
-      <div className="mt-4 flex flex-col gap-2 @lg:flex-row">
-        <div className="min-w-0 flex-1">
-          <SearchField
-            id="platform-search"
-            label={browsing ? "Search platforms or services" : "Search your favorites"}
-            value={query}
-            onChange={setQuery}
-            placeholder={browsing ? "Search platforms or services" : "Search your favorites"}
-          />
-        </div>
-        <Segmented<BrowseView>
-          label="Show"
-          value={view}
-          onChange={setView}
-          options={[
-            { value: "browse", label: "All services" },
-            {
-              value: "favorites",
-              label: (
-                <>
-                  <Heart className={cn("size-3.5", saved.length && "fill-current text-primary")} aria-hidden />
-                  Favorites <span className="text-xs tabular-nums opacity-70">{saved.length}</span>
-                </>
-              ),
-            },
-          ]}
+      <div className="mt-4">
+        <SearchField
+          id="platform-search"
+          label={browsing ? "Search platforms or services" : "Search your favorites"}
+          value={query}
+          onChange={setQuery}
+          placeholder={browsing ? "Try “Instagram followers” or “YouTube views”" : "Search your favorites"}
         />
       </div>
+      {!browsing ? (
+        <button type="button" onClick={() => setView("browse")} className={cn(dashButton.ghost, "mt-2 h-9 px-2")}>
+          <ArrowLeft className="size-4 rtl:-scale-x-100" aria-hidden /> Show all platforms
+        </button>
+      ) : null}
 
       {!browsing ? (
         <div className="mt-5">
@@ -1030,13 +959,13 @@ function PlatformStep({ ctx }: StepProps) {
             services={recent}
             onPick={pick}
           />
-          <QuickRow label={<><Heart className="size-3.5" aria-hidden /> Favorites</>} services={saved.slice(0, 4)} onPick={pick} />
+          <QuickRow label={<><Heart className="size-3.5" aria-hidden /> Favorites</>} services={saved.slice(0, 6)} onPick={pick} />
         </div>
       ) : null}
 
       {platforms.length ? (
         <>
-          <GroupLabel className={q ? "mt-5" : "mt-6"}>{q ? "Platforms" : `All ${PLATFORMS.length} platforms`}</GroupLabel>
+          <GroupLabel className={q ? "mt-5" : "mt-6"}>{q ? "Platforms" : "Platforms"}</GroupLabel>
           {/* Columns follow the panel width, so they adapt when the summary or sidebar takes space */}
           <ul className="mt-2 grid grid-cols-3 gap-2 @xl:grid-cols-4 @3xl:grid-cols-5 @3xl:gap-2.5">
             {platforms.map((p) => (
@@ -1166,7 +1095,8 @@ function ServiceRow({
         <span className="min-w-0 flex-1">
           <span className="line-clamp-2 text-sm leading-snug font-semibold sm:block sm:truncate">{service.name}</span>
           <span className="mt-0.5 line-clamp-1 text-xs leading-snug text-muted-foreground">
-            {showPlatform ? `${p.short} · ${CATEGORY_META[service.category].label}` : service.description}
+            {price ? <span className="font-semibold text-foreground sm:hidden">{price.unit}</span> : null}
+            <span className={cn(price && "hidden sm:inline")}>{showPlatform ? `${p.short} · ${CATEGORY_META[service.category].label}` : service.description}</span>
           </span>
           {option ? (
             <span className={cn("mt-1.5 flex-wrap items-center gap-1", unusual ? "hidden sm:flex" : "sr-only")}>
@@ -1179,7 +1109,7 @@ function ServiceRow({
             </span>
           ) : null}
         </span>
-        {price ? <span className="shrink-0 text-xs font-semibold tabular-nums">{price.unit}</span> : <span className="sr-only">. Pricing pending.</span>}
+        {price ? <span className="hidden shrink-0 text-xs font-semibold tabular-nums sm:inline">{price.unit}</span> : <span className="sr-only">. Pricing pending.</span>}
         {/* Room for the favorite button, which sits over the row */}
         {!option ? <span className="w-8 shrink-0" aria-hidden /> : null}
         {!option ? <ArrowRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover/row:translate-x-0.5 group-hover/row:text-primary rtl:-scale-x-100" aria-hidden /> : null}
@@ -1202,6 +1132,36 @@ function ServiceRow({
 /*  Step 2 · Service                                                          */
 /* -------------------------------------------------------------------------- */
 
+/** Every platform as one scrolling row, so switching is a single tap (no step back). */
+function PlatformBar({ ctx, platform }: { ctx: FlowContext; platform: Platform }) {
+  const selected = React.useRef<HTMLButtonElement>(null);
+  React.useEffect(() => {
+    selected.current?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, []);
+  return (
+    <div className="-mx-4 mt-4 flex gap-2 overflow-x-auto px-4 pb-1 no-scrollbar sm:mx-0 sm:flex-wrap sm:px-0" role="group" aria-label="Platform">
+      {PLATFORMS.map((p) => {
+        const on = p.id === platform.id;
+        return (
+          <button
+            key={p.id}
+            ref={on ? selected : undefined}
+            type="button"
+            aria-pressed={on}
+            onClick={() => !on && ctx.choosePlatform(p.id)}
+            className={cn(chipClass, "ps-1.5", on && "border-primary bg-secondary/70 text-foreground ring-1 ring-primary hover:border-primary dark:bg-secondary/40")}
+          >
+            <span className="grid size-7 place-items-center rounded-full sm:size-6" style={{ backgroundColor: p.color, color: p.ink }} aria-hidden>
+              <PlatformIcon icon={p.icon} className="size-3.5" />
+            </span>
+            {p.short}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function ServiceStep({ ctx, platform }: StepProps & { platform: Platform }) {
   const [query, setQuery] = React.useState("");
   const [category, setCategory] = React.useState<ServiceCategory | "all" | "favorites">("all");
@@ -1216,23 +1176,11 @@ function ServiceStep({ ctx, platform }: StepProps & { platform: Platform }) {
 
   return (
     <Panel className="p-4 sm:p-6">
-      <StepHeading
-        ctx={ctx}
-        title="Choose a service"
-        description={
-          <span className="inline-flex items-center gap-2">
-            <PlatformTile platform={platform} size="xs" />
-            {all.length} {platform.name} services
-          </span>
-        }
-        action={
-          <button type="button" onClick={() => ctx.goTo(0)} className={cn(dashButton.secondary, "h-10 px-4")}>
-            Change platform
-          </button>
-        }
-      />
+      <StepHeading ctx={ctx} title={`What do you need on ${platform.name}?`} description="Tap a service to continue." action={<FinderLink />} />
 
-      <div className="mt-4">
+      <PlatformBar ctx={ctx} platform={platform} />
+
+      <div className="mt-3">
         <SearchField
           id="service-search"
           label={`Search ${platform.name} services`}
@@ -1282,7 +1230,7 @@ function ServiceStep({ ctx, platform }: StepProps & { platform: Platform }) {
         <ServiceList className="mt-3" label={`${platform.name} services`}>
           {list.map((s) => (
             <li key={s.id}>
-              <ServiceRow service={s} selected={ctx.service?.id === s.id} onSelect={() => ctx.chooseService(s)} onConfirm={() => ctx.chooseService(s, true)} />
+              <ServiceRow service={s} selected={ctx.service?.id === s.id} onSelect={() => ctx.chooseService(s, true)} />
             </li>
           ))}
         </ServiceList>
@@ -1346,7 +1294,7 @@ function ConfigureStep({ ctx, service }: StepProps & { service: Service }) {
 
   return (
     <Panel className="p-4 sm:p-6">
-      <StepHeading ctx={ctx} title="Configure your order" description="Only the details this service needs. Required fields are marked." />
+      <StepHeading ctx={ctx} title="Add your details" description={fields.some((f) => f.kind === "quantity") ? "Paste your link and choose how many. That's all we need." : "Only what this service needs. Required fields are marked."} />
 
       <div className="mt-4">
         <ServiceStrip ctx={ctx} service={service} />
@@ -1378,12 +1326,7 @@ function ConfigureStep({ ctx, service }: StepProps & { service: Service }) {
         </button>
       </form>
 
-      <section className="mt-6 border-t pt-5" aria-labelledby="notes-title">
-        <h3 id="notes-title" className="mb-3 flex items-center gap-2 text-sm font-bold">
-          <ShieldCheck className="size-4 text-primary" aria-hidden /> Before you order
-        </h3>
-        <NotesList service={service} />
-      </section>
+      <GoodToKnow service={service} className="mt-6" />
     </Panel>
   );
 }
@@ -1398,8 +1341,9 @@ function FormField({ field, ctx, service, platform }: { field: OrderField; ctx: 
   const value = ctx.values[field.id] ?? "";
   const error = ctx.showError(field.id) ? ctx.errors[field.id] : null;
   const warning = error ? null : fieldWarning(field, value, platform);
-  const describedBy = [field.help && `${id}-help`, (error || warning) && `${id}-msg`].filter(Boolean).join(" ") || undefined;
-  const wide = field.kind === "textarea" || field.kind === "link" || field.kind === "consent" || field.kind === "text";
+  const describedBy = [field.help && field.kind !== "quantity" && `${id}-help`, (error || warning) && `${id}-msg`].filter(Boolean).join(" ") || undefined;
+  const wide = field.kind === "textarea" || field.kind === "link" || field.kind === "consent" || field.kind === "text" || field.kind === "quantity";
+  const [noteOpen, setNoteOpen] = React.useState(false);
   const common = {
     id,
     name: field.id,
@@ -1408,6 +1352,16 @@ function FormField({ field, ctx, service, platform }: { field: OrderField; ctx: 
     "aria-required": field.required || undefined,
     onBlur: () => ctx.touch(field.id),
   } as const;
+
+  if (field.kind === "textarea" && !field.required && !value && !noteOpen) {
+    return (
+      <div className="sm:col-span-2">
+        <button type="button" onClick={() => setNoteOpen(true)} className={cn(dashButton.ghost, "-ms-2 h-9 gap-1.5 px-2 text-sm")}>
+          <Pencil className="size-3.5" aria-hidden /> Add a note for our team <span className="font-normal text-muted-foreground">(optional)</span>
+        </button>
+      </div>
+    );
+  }
 
   if (field.kind === "consent") {
     return (
@@ -1443,6 +1397,7 @@ function FormField({ field, ctx, service, platform }: { field: OrderField; ctx: 
         return (
           <textarea
             {...common}
+            autoFocus={noteOpen && !value}
             rows={3}
             value={value}
             placeholder={field.placeholder}
@@ -1501,13 +1456,33 @@ function FormField({ field, ctx, service, platform }: { field: OrderField; ctx: 
           />
         );
       default:
+        if (field.kind === "link")
+          return (
+            <div className="relative">
+              <input
+                {...common}
+                type="url"
+                inputMode="url"
+                autoCapitalize="none"
+                autoComplete="off"
+                spellCheck={false}
+                value={value}
+                placeholder={linkExample(platform)}
+                onChange={(e) => ctx.setValue(field.id, e.target.value)}
+                className={cn(inputClass, "h-12 pe-24")}
+              />
+              <PasteButton
+                onPaste={(text) => {
+                  ctx.setValue(field.id, text);
+                  ctx.touch(field.id);
+                }}
+              />
+            </div>
+          );
         return (
           <input
             {...common}
-            type={field.kind === "link" ? "url" : field.kind === "date" ? "date" : "text"}
-            inputMode={field.kind === "link" ? "url" : undefined}
-            autoCapitalize={field.kind === "link" ? "none" : undefined}
-            spellCheck={field.kind === "link" ? false : undefined}
+            type={field.kind === "date" ? "date" : "text"}
             value={value}
             placeholder={field.placeholder}
             onChange={(e) => ctx.setValue(field.id, e.target.value)}
@@ -1521,6 +1496,7 @@ function FormField({ field, ctx, service, platform }: { field: OrderField; ctx: 
   // Common amounts as one-tap shortcuts, kept inside the service's own limits when it has them.
   const presets = field.kind === "quantity" ? QUANTITY_PRESETS.filter((n) => !limits || (n >= limits.min && n <= limits.max)) : [];
   const linkOk = field.kind === "link" && !error && !warning && Boolean(parseLink(value.trim()));
+  const total = field.kind === "quantity" ? pricing(service, ctx.values)?.total : null;
 
   return (
     <div className={cn(wide && "sm:col-span-2")}>
@@ -1528,11 +1504,12 @@ function FormField({ field, ctx, service, platform }: { field: OrderField; ctx: 
         <label htmlFor={id} className="text-sm font-semibold">
           {field.label}
         </label>
-        <span className="text-[0.7rem] font-medium text-muted-foreground">{field.required ? "Required" : "Optional"}</span>
+        <span className="text-[0.7rem] font-medium text-muted-foreground">{limits ? `Min ${count(limits.min)} · Max ${count(limits.max)}` : field.required ? "Required" : "Optional"}</span>
       </div>
+      <div className={cn(presets.length && "grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,13rem)_minmax(0,1fr)]")}>
       {control}
       {presets.length ? (
-        <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Common quantities">
+        <div className="grid grid-cols-4 gap-2" role="group" aria-label="Common quantities">
           {presets.map((n) => {
             const on = parseNumber(value) === n;
             return (
@@ -1545,29 +1522,66 @@ function FormField({ field, ctx, service, platform }: { field: OrderField; ctx: 
                   ctx.touch(field.id);
                 }}
                 className={cn(
-                  "inline-flex h-9 items-center rounded-lg border bg-card px-3 text-xs font-semibold tabular-nums transition-colors hover:border-primary/40 focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none",
-                  on && "border-primary bg-secondary text-secondary-foreground",
+                  "inline-flex h-12 items-center justify-center gap-1 rounded-xl border bg-card px-2 text-sm font-semibold tabular-nums shadow-xs transition-[background-color,border-color,color] hover:border-primary/50 hover:bg-secondary/40 focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none",
+                  on && "border-primary bg-primary text-primary-foreground shadow-[0_8px_20px_-12px_rgb(112_71_235/0.9)] hover:bg-primary",
                 )}
               >
+                {on ? <Check className="size-3.5 shrink-0" strokeWidth={3} aria-hidden /> : null}
                 {count(n)}
               </button>
             );
           })}
         </div>
       ) : null}
+      </div>
       {linkOk ? (
         <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-ok">
-          <CircleCheck className="size-3.5 shrink-0" aria-hidden /> Link looks good
+          <CircleCheck className="size-3.5 shrink-0" aria-hidden /> Link looks good. Make sure it&apos;s public.
         </p>
       ) : null}
-      {field.help || limits ? (
+      {field.help && !linkOk && field.kind !== "quantity" ? (
         <p id={`${id}-help`} className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-          {limits ? `Between ${count(limits.min)} and ${count(limits.max)}. ` : ""}
           {field.help}
         </p>
       ) : null}
       <FieldMessage id={`${id}-msg`} error={error} warning={warning} />
+      {field.kind === "quantity" && !error && total ? (
+        <p className="mt-2.5 flex items-center justify-between gap-3 rounded-xl bg-secondary/60 px-3.5 py-2.5 text-sm dark:bg-secondary/30" aria-live="polite">
+          <span className="text-muted-foreground">
+            Total for <b className="font-semibold text-foreground">{count(parseNumber(value))}</b>
+          </span>
+          <b className="font-heading text-base tabular-nums">{total}</b>
+        </p>
+      ) : null}
     </div>
+  );
+}
+
+/** An example link in the platform's own shape, e.g. https://instagram.com/… */
+const linkExample = (platform: Platform) => {
+  const host = LINK_HOSTS[platform.id]?.[0];
+  return host ? `https://${host}/…` : "https://…";
+};
+
+/** Pastes the clipboard into the field in one tap (hidden where the browser doesn't allow reading it). */
+function PasteButton({ onPaste }: { onPaste: (text: string) => void }) {
+  const hydrated = useHydrated();
+  if (!hydrated || !navigator.clipboard?.readText) return null;
+  return (
+    <button
+      type="button"
+      onClick={async () => {
+        try {
+          const text = (await navigator.clipboard.readText()).trim();
+          if (text) onPaste(text.slice(0, 500));
+        } catch {
+          // Permission refused: the customer can still paste by hand.
+        }
+      }}
+      className="absolute top-1/2 end-1.5 inline-flex h-9 -translate-y-1/2 items-center gap-1.5 rounded-lg border bg-muted/60 px-2.5 text-xs font-semibold text-foreground/80 transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-primary/30 focus-visible:outline-none"
+    >
+      <ClipboardPaste className="size-3.5" aria-hidden /> Paste
+    </button>
   );
 }
 
@@ -1584,22 +1598,35 @@ function FieldMessage({ id, error, warning }: { id: string; error: string | null
 /** Delivery notes without the pricing line, which the checkout status already covers. */
 const deliveryNotes = (s: Service) => CATEGORY_DELIVERY[s.category].filter((n) => !n.startsWith("Ordering opens"));
 
-function NotesList({ service }: { service: Service }) {
+function NotesList({ service, password = true }: { service: Service; password?: boolean }) {
+  const tag = "inline-flex items-center gap-1.5 rounded-lg bg-card px-2.5 py-1 text-xs leading-snug text-muted-foreground ring-1 ring-border/70";
   return (
-    <ul className="grid gap-2 text-sm text-muted-foreground sm:grid-cols-2 sm:gap-x-6">
+    <ul className="flex flex-wrap gap-1.5">
       {deliveryNotes(service).map((n) => (
-        <li key={n} className="flex gap-2.5">
-          <span className="mt-2 size-1 shrink-0 rounded-full bg-muted-foreground/60" aria-hidden />
+        <li key={n} className={tag}>
+          <Info className="size-3 shrink-0 text-primary/70" aria-hidden />
           {n}
         </li>
       ))}
-      <li className="flex gap-2.5">
-        <Lock className="mt-0.5 size-3.5 shrink-0 text-foreground/70" aria-hidden />
-        <span>
-          <span className="font-semibold text-foreground">We never ask for your password.</span> Only share public links.
-        </span>
-      </li>
+      {password ? (
+        <li className={tag}>
+          <Lock className="size-3 shrink-0 text-primary/70" aria-hidden />
+          <span className="font-medium text-foreground">We never ask for your password</span>
+        </li>
+      ) : null}
     </ul>
+  );
+}
+
+/** What to know about the service, in one light panel. */
+function GoodToKnow({ service, className, titleId = "notes-title", password = true }: { service: Service; className?: string; titleId?: string; password?: boolean }) {
+  return (
+    <section aria-labelledby={titleId} className={cn("rounded-xl bg-muted/40 px-3.5 py-3", className)}>
+      <h3 id={titleId} className="mb-2 flex items-center gap-1.5 text-[0.7rem] font-bold tracking-wider text-muted-foreground uppercase">
+        <ShieldCheck className="size-3.5 text-primary" aria-hidden /> Good to know
+      </h3>
+      <NotesList service={service} password={password} />
+    </section>
   );
 }
 
@@ -1651,22 +1678,20 @@ function ReviewStep({ ctx, service }: StepProps & { service: Service }) {
     <div className="grid grid-cols-1 gap-4 sm:gap-5">
       <Panel className="overflow-hidden">
         <div className="p-4 sm:p-6">
-          <StepHeading ctx={ctx} title="Review your order" description="Check everything before you place it. Tap Edit to change any part." />
+          <StepHeading ctx={ctx} title="Review your order" description="Check it once, then pay. Tap Edit to change anything." />
         </div>
 
-        {/* Platform and service side by side from tablet up */}
-        <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-          <ReviewSection ctx={ctx} id="review-platform" title="Platform" to={0}>
-            <div className="flex items-center gap-2.5">
-              <PlatformTile platform={platform} size="sm" className="size-8 rounded-lg" />
-              <p className="truncate font-semibold">{platform.name}</p>
+        <ReviewSection ctx={ctx} id="review-service" title="Service" to={1}>
+          <div className="flex items-center gap-3">
+            <PlatformTile platform={platform} size="sm" className="size-9 rounded-lg" />
+            <div className="min-w-0">
+              <p className="truncate font-semibold">{service.name}</p>
+              <p className="truncate text-sm text-muted-foreground">
+                {platform.name} · {CATEGORY_META[service.category].label}
+              </p>
             </div>
-          </ReviewSection>
-          <ReviewSection ctx={ctx} id="review-service" title="Service" to={1} className="sm:border-s">
-            <p className="truncate font-semibold">{service.name}</p>
-            <p className="truncate text-sm text-muted-foreground">{CATEGORY_META[service.category].label}</p>
-          </ReviewSection>
-        </div>
+          </div>
+        </ReviewSection>
 
         <ReviewSection ctx={ctx} id="review-details" title="Details" to={2}>
           <dl className="divide-y">
@@ -1685,13 +1710,12 @@ function ReviewStep({ ctx, service }: StepProps & { service: Service }) {
 
         <section className="border-t bg-muted/30 px-4 py-4 sm:px-6" aria-labelledby="review-price">
           <h3 id="review-price" className="text-[0.7rem] font-bold tracking-wider text-muted-foreground uppercase">
-            Price &amp; balance
+            Price
           </h3>
-          <PriceRows service={service} values={ctx.values} className="mt-2.5" />
+          <PriceRows service={service} values={ctx.values} hideAmount className="mt-2.5" />
         </section>
+        {live ? <CryptoPayPanel service={service} values={ctx.values} crypto={ctx.crypto} /> : null}
       </Panel>
-
-      {live ? <CryptoPayPanel service={service} values={ctx.values} crypto={ctx.crypto} /> : null}
 
       {/* One consolidated notice: checkout status first, then what to know about the service */}
       <Panel className="overflow-hidden" aria-labelledby="before-title">
@@ -1707,12 +1731,7 @@ function ReviewStep({ ctx, service }: StepProps & { service: Service }) {
             </p>
           </div>
         </div>
-        <div className="p-4 sm:p-5">
-          <h3 id="before-title" className="mb-3 flex items-center gap-2 text-sm font-bold">
-            <ShieldCheck className="size-4 text-primary" aria-hidden /> Before you place this order
-          </h3>
-          <NotesList service={service} />
-        </div>
+        <GoodToKnow service={service} titleId="before-title" password={false} className="rounded-none border-0" />
       </Panel>
     </div>
   );
@@ -1742,8 +1761,8 @@ function CryptoPayPanel({ service, values, crypto }: { service: Service; values:
   const { state, ready } = crypto;
   const reason = state.loading ? "Checking crypto payments…" : state.error ?? (!state.data?.open ? state.data?.reason : !state.data.checkoutOpen ? "Ordering isn't open yet, so orders can't be paid for. Nothing has been charged." : null);
   return (
-    <Panel className="overflow-hidden" aria-labelledby="crypto-pay-title">
-      <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center sm:p-5">
+    <section className="border-t" aria-labelledby="crypto-pay-title">
+      <div className="grid grid-cols-1 gap-4 px-4 py-4 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center sm:px-6">
         <div className="flex -space-x-2" aria-hidden>
           {["USDT", "BTC", "ETH", "BNB"].map((a) => (
             <CryptoIcon key={a} symbol={a} className="size-9 rounded-full ring-2 ring-card" />
@@ -1753,7 +1772,7 @@ function CryptoPayPanel({ service, values, crypto }: { service: Service; values:
           <h3 id="crypto-pay-title" className="font-semibold">
             Pay with crypto
           </h3>
-          <p className="mt-0.5 text-sm text-muted-foreground">{ready ? "USDT (BEP20 or TRC20), BTC, ETH or BNB. Your order is placed once two team members verify the payment on the blockchain." : reason}</p>
+          <p className="mt-0.5 text-sm text-muted-foreground">{ready ? "USDT, BTC, ETH or BNB. Your order starts as soon as we confirm the payment." : reason}</p>
         </div>
         <button
           type="button"
@@ -1765,11 +1784,11 @@ function CryptoPayPanel({ service, values, crypto }: { service: Service; values:
         </button>
       </div>
       {ready ? <CryptoCheckoutDialog open={crypto.open} onOpenChange={crypto.setOpen} order={orderRequestOf(service, values)} orderLabel={service.name} amountCents={orderCents(service, values) ?? undefined} /> : null}
-    </Panel>
+    </section>
   );
 }
 
-function PriceRows({ service, values, className }: { service: Service | null; values: Values; className?: string }) {
+function PriceRows({ service, values, className, hideAmount }: { service: Service | null; values: Values; className?: string; hideAmount?: boolean }) {
   const live = useLiveAccount();
   const price = pricing(service, values);
   const qtyBased = service ? isQuantityBased(service.category) : true;
@@ -1780,10 +1799,12 @@ function PriceRows({ service, values, className }: { service: Service | null; va
 
   return (
     <dl className={cn("space-y-2 text-sm", className)}>
-      <div className="flex items-center justify-between gap-3">
-        <dt className="text-muted-foreground">{amountLabel}</dt>
-        <dd className="font-medium tabular-nums">{amountValue ?? "—"}</dd>
-      </div>
+      {hideAmount ? null : (
+        <div className="flex items-center justify-between gap-3">
+          <dt className="text-muted-foreground">{amountLabel}</dt>
+          <dd className="font-medium tabular-nums">{amountValue ?? "—"}</dd>
+        </div>
+      )}
       <div className="flex items-center justify-between gap-3">
         <dt className="text-muted-foreground">Unit price</dt>
         <dd>{service ? price ? <span className="font-medium">{price.unit}</span> : <PricingPending /> : "—"}</dd>
@@ -1808,7 +1829,7 @@ function PriceRows({ service, values, className }: { service: Service | null; va
 /*  Summary & actions                                                         */
 /* -------------------------------------------------------------------------- */
 
-const ACTION_LABEL = ["Continue", "Continue to details", "Review order", "Place order"] as const;
+const ACTION_LABEL = ["Continue", "Add details", "Review order", "Place order"] as const;
 const COMPACT_LABEL = ["Continue", "Continue", "Review", "Place order"] as const;
 
 function actionState(ctx: FlowContext) {
@@ -1873,12 +1894,13 @@ function SelectionLine({ ctx }: { ctx: FlowContext }) {
 /** Sticky order summary on wide screens: the selection, live price lines and the step actions. */
 function SummaryCard({ ctx }: { ctx: FlowContext }) {
   const { hint } = actionState(ctx);
+  const live = useLiveAccount();
   return (
     <Panel className="overflow-hidden">
       <div className="flex items-center justify-between gap-3 border-b px-5 py-3.5">
         <h2 className="font-heading text-[0.98rem] font-bold tracking-tight">Order summary</h2>
         <span className="text-xs text-muted-foreground tabular-nums">
-          Step {ctx.step + 1} of {STEPS.length}
+          Step {visibleOf(ctx.step) + 1} of {VISIBLE_STEPS.length}
         </span>
       </div>
 
@@ -1895,12 +1917,12 @@ function SummaryCard({ ctx }: { ctx: FlowContext }) {
           <PrimaryAction ctx={ctx} className="flex-1 px-4" />
         </div>
         {hint ? <p className="mt-2.5 text-center text-xs leading-relaxed text-muted-foreground">{hint}</p> : null}
-        <OrderPromise className="mt-5 border-0 bg-muted/40 p-3.5" />
+        <OrderPromise className="mt-4 grid-cols-1 gap-y-2 border-t pt-4" />
       </div>
 
       <div className="border-t bg-muted/30 px-5 py-3">
         <p className="flex items-center justify-center gap-1.5 text-[0.7rem] text-muted-foreground">
-          <Lock className="size-3" aria-hidden /> No payment is taken in this preview.
+          <Lock className="size-3" aria-hidden /> {live ? "Secure checkout. Nothing is charged until you pay." : "No payment is taken in this preview."}
         </p>
         <FxNote className="mt-1.5 justify-center" />
       </div>
@@ -1936,7 +1958,7 @@ function MobileActionBar({ ctx }: { ctx: FlowContext }) {
   const editing = useEditingOnTouch();
   const total = pricing(ctx.service, ctx.values)?.total;
   const line = ctx.service ? ctx.service.name : ctx.platform ? ctx.platform.name : "Nothing selected yet";
-  const sub = hint ?? (total ? `Total ${total}` : ctx.service && !ctx.service.price ? "Pricing pending" : `Step ${ctx.step + 1} of ${STEPS.length}`);
+  const sub = hint ?? (total ? `Total ${total}` : ctx.service && !ctx.service.price ? "Pricing pending" : `Step ${visibleOf(ctx.step) + 1} of ${VISIBLE_STEPS.length}`);
   return (
     <>
       {/* Keeps the last card clear of the fixed bar */}

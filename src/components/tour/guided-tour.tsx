@@ -56,12 +56,12 @@ export const TOURS: Record<TourId, Tour> = {
   "new-order": {
     id: "new-order",
     name: "New Order tour",
-    summary: "The four ordering steps and what's open today.",
+    summary: "The three ordering steps and what's open today.",
     path: "/dashboard/new-order",
     steps: [
-      { target: 'nav[aria-label="Order progress"]', title: "Four quick steps", body: "Platform, Service, Configure and Review. You can jump back to any step you've already reached." },
-      { target: 'section[aria-labelledby="step-title"]', title: "Choose what you need", body: "Pick a platform first, then a service. Search and filters help you narrow it down." },
-      { target: 'aside[aria-label="Order summary"]', title: "Configure and review", body: "Add the link and quantity on the Configure step. Your choices build up here, with what to know before ordering." },
+      { target: 'nav[aria-label="Order progress"]', title: "Three quick steps", body: "Choose a service, add your details, then review and pay. You can jump back to any step you've already reached." },
+      { target: 'section[aria-labelledby="step-title"]', title: "Choose what you need", body: "Tap a platform, then a service, or search for any service. You can switch platform with one tap." },
+      { target: null, title: "Add details and review", body: "Paste your link and pick a quantity; the total updates as you go. Then check everything once on Review." },
       { target: null, title: "Ordering isn't open yet", body: "Checkout opens once services pass every review. You can set up an order today, and nothing is charged until checkout opens." },
     ],
   },

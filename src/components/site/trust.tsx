@@ -89,22 +89,19 @@ export function TrustSection() {
   );
 }
 
-/** Compact version for the order page: four short lines. */
+/** Compact version for the order page: four short promises in one light strip (no box). */
+const PROMISE_LABELS = ["Reviewed by our team", "No password needed", "Delivery checked", "Full refund if cancelled"];
+
 export function OrderPromise({ className }: { className?: string }) {
-  const points = [TRUST_POINTS[0], TRUST_POINTS[1], TRUST_POINTS[2], TRUST_POINTS[3]];
+  const points = TRUST_POINTS.slice(0, 4);
   return (
-    <section aria-labelledby="order-promise-title" className={cn("rounded-2xl border bg-card p-4", className)}>
-      <h3 id="order-promise-title" className="flex items-center gap-2 text-sm font-bold">
-        <ShieldCheck className="size-4 text-primary dark:text-[#c4b5ff]" aria-hidden /> Our promise on every order
-      </h3>
-      <ul className="mt-2.5 space-y-2">
-        {points.map((p) => (
-          <li key={p.title} className="flex items-start gap-2.5 text-[0.82rem] text-muted-foreground">
-            <p.icon className="mt-0.5 size-3.5 shrink-0 text-ok" aria-hidden />
-            <span>{p.short}</span>
-          </li>
-        ))}
-      </ul>
+    <section aria-label="Our promise on every order" className={cn("grid grid-cols-2 gap-x-3 gap-y-2", className)}>
+      {points.map((p, i) => (
+        <p key={p.title} title={p.short} className="flex items-center gap-1.5 text-[0.75rem] leading-tight text-muted-foreground">
+          <p.icon className="size-3.5 shrink-0 text-ok" aria-hidden />
+          {PROMISE_LABELS[i]}
+        </p>
+      ))}
     </section>
   );
 }
