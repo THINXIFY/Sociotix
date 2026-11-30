@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { BadgeCheck, Ban, Check, ChevronDown, CircleAlert, CircleCheck, Clock3, Copy, CreditCard, ExternalLink, KeyRound, Landmark, Lock, Power, RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, TriangleAlert, Wallet, X } from "lucide-react";
+import { BadgeCheck, Ban, Check, PencilLine, ChevronDown, CircleAlert, CircleCheck, Clock3, Copy, CreditCard, ExternalLink, KeyRound, Landmark, Lock, Power, RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, TriangleAlert, Wallet, X } from "lucide-react";
 import { CryptoNetworkBadge, CryptoStageBadge } from "@/components/dashboard/crypto-checkout";
 import { Pagination } from "@/components/dashboard/shared";
 import { CryptoIcon } from "@/components/dashboard/wallet-ui";
@@ -106,6 +106,7 @@ interface OptionView {
   addressSetAt: string;
   addressSetBy: string;
   addressSetByMe: boolean;
+  needsSecondPerson?: boolean;
   confirmed: { at: string; by: string } | null;
   ownership: { at: string; by: string; evidence: string | null } | null;
   canEnable: boolean;
@@ -115,6 +116,8 @@ interface Can {
   manage: boolean;
   approveDeposits: boolean;
   securitySettings: boolean;
+  /** Active owner: may change an address and turn it on alone. */
+  owner?: boolean;
 }
 
 function useJson<T>(url: string | null) {
@@ -1022,10 +1025,11 @@ function CopyButton({ value, label = "Copy" }: { value: string; label?: string }
 }
 
 /** Ready for one-step setup: valid address, and not one this person entered themselves (that needs a second person). */
-const canQuickSetup = (o: OptionView) => o.addressValid && !(o.addressSetByMe && !o.confirmed);
+const canQuickSetup = (o: OptionView) => o.addressValid && !(o.needsSecondPerson ?? (o.addressSetByMe && !o.confirmed));
 
 function Wallets({ state }: { state: ReturnType<typeof useJson<OptionsState>> }) {
   const [setup, setSetup] = React.useState<CryptoOptionId[] | null>(null);
+  const [notice, setNotice] = React.useState<string | null>(null);
   if (state.error)
     return (
       <Card role="alert" className="mt-4 px-6 py-12 text-center">
@@ -1071,11 +1075,22 @@ function Wallets({ state }: { state: ReturnType<typeof useJson<OptionsState>> })
         ) : null}
       </div>
 
+      {notice ? (
+        <p role="status" className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-ok-soft px-3 py-2 text-sm font-semibold text-ok">
+          <span className="flex items-center gap-1.5">
+            <CircleCheck className="size-4 shrink-0" aria-hidden /> {notice}
+          </span>
+          <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss" className="rounded-full p-1 hover:bg-ok/10">
+            <X className="size-3.5" aria-hidden />
+          </button>
+        </p>
+      ) : null}
+
       <Card className="mt-3 overflow-hidden">
         <p className="border-b bg-muted/40 px-4 py-2 text-[0.68rem] font-bold tracking-wider text-muted-foreground uppercase sm:px-5">Cryptocurrency · each network is its own method</p>
         <ul className="divide-y" aria-label="Crypto payment methods">
           {options.map((o) => (
-            <WalletCard key={`${o.id}-${o.address}-${o.enabled}-${Boolean(o.confirmed)}-${Boolean(o.ownership)}`} o={o} can={can} fullAccess={fullAccess} onSetup={() => setSetup([o.id])} onChanged={update} />
+            <WalletCard key={`${o.id}-${o.address}-${o.enabled}-${Boolean(o.confirmed)}-${Boolean(o.ownership)}`} o={o} can={can} fullAccess={fullAccess} onSetup={() => setSetup([o.id])} onChanged={update} onNotice={setNotice} />
           ))}
         </ul>
         <OtherMethods />
@@ -1083,7 +1098,7 @@ function Wallets({ state }: { state: ReturnType<typeof useJson<OptionsState>> })
 
       <p className="mt-2.5 flex gap-2 text-xs text-muted-foreground">
         <ShieldCheck className="mt-px size-3.5 shrink-0" aria-hidden />
-        Every change is recorded under your name. Changing an address switches that method off until a different staff member confirms the new one.
+        Every change is recorded under your name. {can.owner ? "As the owner, you can change an address and turn it back on yourself; every owner is emailed." : "Changing an address switches that method off until a different staff member confirms it."}
       </p>
 
       {setup ? <SetupDialog options={options} initial={setup} onClose={() => setSetup(null)} onDone={update} /> : null}
@@ -1278,9 +1293,10 @@ function SetupDialog({ options, initial, onClose, onDone }: { options: OptionVie
   );
 }
 
-function WalletCard({ o, can, fullAccess, onSetup, onChanged }: { o: OptionView; can: Can; fullAccess: boolean; onSetup: () => void; onChanged: (next: Omit<OptionsState, "can">) => void }) {
+function WalletCard({ o, can, fullAccess, onSetup, onChanged, onNotice }: { o: OptionView; can: Can; fullAccess: boolean; onSetup: () => void; onChanged: (next: Omit<OptionsState, "can">) => void; onNotice: (message: string) => void }) {
   const { guard, dialog } = useReauth();
-  const [mode, setMode] = React.useState<"none" | "address" | "confirm" | "ownership">("none");
+  const [mode, setMode] = React.useState<"none" | "confirm" | "ownership">("none");
+  const [changing, setChanging] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [saved, setSaved] = React.useState<string | null>(null);
@@ -1386,11 +1402,16 @@ function WalletCard({ o, can, fullAccess, onSetup, onChanged }: { o: OptionView;
           <div className="rounded-xl border bg-muted/25 p-3">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-semibold text-muted-foreground">Receiving address</p>
-              <span className="flex gap-1.5">
+              <span className="flex flex-wrap justify-end gap-1.5">
                 <CopyButton value={o.address} />
                 <a href={o.explorerUrl} target="_blank" rel="noopener noreferrer" className="inline-flex h-7 items-center gap-1 rounded-full border bg-card px-2.5 text-xs font-semibold hover:bg-muted">
                   Explorer <ExternalLink className="size-3" aria-hidden />
                 </a>
+                {can.securitySettings ? (
+                  <button type="button" onClick={() => setChanging(true)} className="inline-flex h-7 items-center gap-1 rounded-full border border-primary/40 bg-primary/[0.06] px-2.5 text-xs font-semibold text-primary hover:bg-primary/10">
+                    <PencilLine className="size-3" aria-hidden /> Change
+                  </button>
+                ) : null}
               </span>
             </div>
             <AddressParts address={o.address} className="mt-1.5 block text-[0.82rem]" />
@@ -1463,8 +1484,8 @@ function WalletCard({ o, can, fullAccess, onSetup, onChanged }: { o: OptionView;
               </button>
             ) : null}
             {can.securitySettings ? (
-              <button type="button" onClick={() => setMode(mode === "address" ? "none" : "address")} className={cn(outlineBtn, "h-9 text-muted-foreground")}>
-                Change address
+              <button type="button" onClick={() => setChanging(true)} className={cn(outlineBtn, "h-9")}>
+                <PencilLine className="size-4" aria-hidden /> Change address
               </button>
             ) : null}
           </div>
@@ -1496,18 +1517,145 @@ function WalletCard({ o, can, fullAccess, onSetup, onChanged }: { o: OptionView;
               </button>
             </div>
           ) : null}
-          {mode === "address" ? (
-            <div className="space-y-2 rounded-xl border border-soon/40 p-3">
-              <p className="text-xs text-muted-foreground">The wallet switches off until a different staff member confirms the new address.</p>
-              <TextInput value={address} onChange={(e) => setAddress(e.target.value)} spellCheck={false} placeholder="New receiving address" className="font-mono text-[0.82rem]" aria-label="New receiving address" />
-              <button type="button" disabled={busy || address.trim().length < 20} onClick={() => send("address", { address }, "Address replaced. It's off until someone else confirms it.")} className={primaryBtn}>
-                {busy ? "Saving…" : "Replace address"}
-              </button>
-            </div>
-          ) : null}
         </div>
+      ) : null}
+      {changing ? (
+        <ChangeAddressDialog
+          o={o}
+          owner={Boolean(can.owner && can.manage)}
+          onClose={() => setChanging(false)}
+          onDone={(next, msg) => {
+            // The row redraws for the new address, so the message lives above the list.
+            onNotice(`${o.asset} (${o.networkLabel}): ${msg}`);
+            onChanged(next);
+          }}
+        />
       ) : null}
       {dialog}
     </li>
+  );
+}
+
+/**
+ * Change a receiving address (OWNER-ADDR-01). The owner pastes it twice, confirms the wallet is ours, and can turn
+ * it straight back on. Anyone else with Security settings can replace it, but it stays OFF until a different staff
+ * member confirms it. The server checks the checksum, the match and the role again.
+ */
+function ChangeAddressDialog({ o, owner, onClose, onDone }: { o: OptionView; owner: boolean; onClose: () => void; onDone: (next: Omit<OptionsState, "can">, message: string) => void }) {
+  const { guard, dialog } = useReauth();
+  const [address, setAddress] = React.useState("");
+  const [repeat, setRepeat] = React.useState("");
+  const [controls, setControls] = React.useState(false);
+  const [turnOn, setTurnOn] = React.useState(true);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const a = address.trim();
+  const r = repeat.trim();
+  const same = a.length > 0 && a.toLowerCase() === o.address.toLowerCase();
+  const match = a.length >= 20 && a === r;
+  const mismatch = r.length >= 20 && a !== r;
+  const ready = match && !same && controls;
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await guard(async () => {
+        const res = owner
+          ? await api<Omit<OptionsState, "can">>(`/api/admin/payments/crypto/options/${o.id}/owner-address`, { method: "POST", body: JSON.stringify({ address: a, repeat: r, controlsWallet: true, turnOn }) })
+          : await api<Omit<OptionsState, "can">>(`/api/admin/payments/crypto/options/${o.id}/address`, { method: "POST", body: JSON.stringify({ address: a }) });
+        onDone(res, owner ? (turnOn ? "Address changed. It's ON for customers." : "Address changed. It's OFF until you turn it on.") : "Address changed. It's OFF until a different staff member confirms it.");
+        onClose();
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "That didn't work.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <Dialog open onOpenChange={(v) => !v && !busy && onClose()}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto p-0 sm:max-w-lg">
+          <div className="flex items-center gap-3 border-b px-5 py-4 pe-12">
+            <CryptoIcon symbol={o.asset} chain={CRYPTO_OPTIONS[o.id].chain} className="size-9 shrink-0" />
+            <div className="min-w-0">
+              <DialogTitle className="font-heading text-lg font-bold">Change {o.asset} address</DialogTitle>
+              <DialogDescription className="text-sm text-muted-foreground">{o.networkLabel} only. Customers pay to this address.</DialogDescription>
+            </div>
+          </div>
+          <div className="space-y-4 px-5 py-4">
+            <div className="rounded-xl border bg-muted/25 p-3">
+              <p className="text-xs font-semibold text-muted-foreground">Current address</p>
+              <AddressParts address={o.address} className="mt-1 block text-[0.8rem]" />
+            </div>
+
+            <div>
+              <label htmlFor={`new-${o.id}`} className="text-sm font-semibold">
+                New {o.networkLabel} address
+              </label>
+              <TextInput id={`new-${o.id}`} value={address} onChange={(e) => setAddress(e.target.value)} spellCheck={false} autoComplete="off" placeholder="Paste from your wallet's Receive screen" className="mt-1.5 font-mono text-[0.82rem]" />
+              {same ? <p className="mt-1.5 text-xs font-semibold text-soon">That&apos;s the current address.</p> : null}
+            </div>
+            <div>
+              <label htmlFor={`rep-${o.id}`} className="text-sm font-semibold">
+                Paste it again
+              </label>
+              <TextInput id={`rep-${o.id}`} value={repeat} onChange={(e) => setRepeat(e.target.value)} spellCheck={false} autoComplete="off" placeholder="Same address, to catch mistakes" aria-invalid={mismatch || undefined} className={cn("mt-1.5 font-mono text-[0.82rem]", mismatch && "border-destructive")} />
+              {mismatch ? (
+                <p role="alert" className="mt-1.5 text-xs font-semibold text-destructive">
+                  The two addresses don&apos;t match.
+                </p>
+              ) : null}
+            </div>
+            {match && !same ? (
+              <div className="rounded-xl border border-ok/30 bg-ok-soft/40 p-3">
+                <p className="flex items-center gap-1.5 text-xs font-bold text-ok">
+                  <Check className="size-3.5" aria-hidden /> Both match. Check the highlighted start and end in your wallet app.
+                </p>
+                <AddressParts address={a} className="mt-1 block text-[0.8rem]" />
+              </div>
+            ) : null}
+
+            <div className="space-y-2.5 rounded-xl border p-3.5">
+              <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+                <input type="checkbox" checked={controls} onChange={(e) => setControls(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]" />
+                <span>I copied this from our own wallet ({o.networkLabel}). Sociotix controls it.</span>
+              </label>
+              {owner ? (
+                <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+                  <input type="checkbox" checked={turnOn} onChange={(e) => setTurnOn(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]" />
+                  <span>Turn it ON for customers now</span>
+                </label>
+              ) : (
+                <p className="flex gap-1.5 text-xs text-muted-foreground">
+                  <CircleAlert className="mt-px size-3.5 shrink-0 text-soon" aria-hidden /> It switches OFF until a different staff member confirms the new address.
+                </p>
+              )}
+              <p className="flex gap-1.5 text-xs text-destructive">
+                <ShieldAlert className="mt-px size-3.5 shrink-0" aria-hidden /> Never type a private key or recovery phrase here.
+              </p>
+            </div>
+            <p className="text-xs text-muted-foreground">Payments already started keep the old address.{owner ? " Every owner gets an email about this change." : ""}</p>
+
+            {error ? (
+              <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm">
+                {error}
+              </p>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t bg-muted/30 px-5 py-3.5">
+            <button type="button" onClick={onClose} disabled={busy} className={outlineBtn}>
+              Cancel
+            </button>
+            <button type="button" onClick={submit} disabled={busy || !ready} className={primaryBtn}>
+              <PencilLine className="size-4" aria-hidden /> {busy ? "Saving…" : owner && turnOn ? "Change and turn on" : "Change address"}
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
+      {dialog}
+    </>
   );
 }

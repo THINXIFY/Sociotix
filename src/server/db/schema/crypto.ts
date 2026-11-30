@@ -17,8 +17,9 @@ const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () =>
 
 /**
  * The five receiving wallets. Only these ids can exist (CHECK). Changing an address switches the option off and
- * clears its confirmation and ownership check (trigger): a second person must confirm the new address, and
- * wallet ownership must be verified again, before it can be enabled.
+ * clears its confirmation and ownership check (trigger): the new address must be confirmed again, by a second person
+ * (or by the owner, who may change and confirm an address alone), and wallet ownership verified again, before it can
+ * be enabled.
  */
 export const cryptoPaymentOptions = pgTable(
   "crypto_payment_options",
@@ -49,7 +50,8 @@ export const cryptoPaymentOptions = pgTable(
     check("crypto_payment_options_limits_check", sql`${t.minCents} >= 100 and ${t.maxCents} >= ${t.minCents} and ${t.maxCents} <= 1000000`),
     check("crypto_payment_options_confirmations_check", sql`${t.confirmations} between 1 and 500`),
     check("crypto_payment_options_address_check", sql`length(${t.address}) between 26 and 100`),
-    check("crypto_payment_options_confirm_check", sql`(${t.addressConfirmedBy} is null) = (${t.addressConfirmedAt} is null) and (${t.addressConfirmedBy} is null or ${t.addressSetBy} is null or ${t.addressConfirmedBy} <> ${t.addressSetBy})`),
+    /** Who confirmed and when go together. Confirming an address you entered yourself is refused by the trigger unless you're an active owner (0032). */
+    check("crypto_payment_options_confirm_check", sql`(${t.addressConfirmedBy} is null) = (${t.addressConfirmedAt} is null)`),
     check("crypto_payment_options_ownership_check", sql`(${t.ownershipVerifiedAt} is null) = (${t.ownershipVerifiedBy} is null) and (${t.ownershipVerifiedAt} is null or length(${t.ownershipEvidence}) between 10 and 500)`),
     /** Enabled only with a confirmed address and verified ownership. */
     check("crypto_payment_options_enable_check", sql`not ${t.enabled} or (${t.addressConfirmedAt} is not null and ${t.ownershipVerifiedAt} is not null)`),

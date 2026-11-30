@@ -251,6 +251,39 @@ export function recoveryCodeUsedMessage(to: string, remaining: number): Email {
   });
 }
 
+export interface WalletAddressChange {
+  method: string;
+  previous: string;
+  next: string;
+  by: string;
+  at: string;
+  on: boolean;
+}
+
+/** OWNER-ADDR-01: sent to every active owner whenever a receiving wallet address is changed. */
+export function walletAddressChangedMessage(to: string, c: WalletAddressChange): Email {
+  return render({
+    kind: "wallet_address_changed",
+    to,
+    reason: "security",
+    subject: `Sociotix receiving wallet changed: ${c.method}`,
+    preheader: `New ${c.method} address set by ${c.by}.`,
+    eyebrow: "Security",
+    title: "A receiving wallet address was changed",
+    paragraphs: [`The ${c.method} address customers pay to was changed in the admin panel. Check that the new address is one you control.`],
+    details: [
+      ["Method", c.method],
+      ["New address", c.next],
+      ["Previous address", c.previous],
+      ["Changed by", c.by],
+      ["When", c.at],
+      ["Status", c.on ? "ON for customers" : "OFF"],
+    ],
+    action: { label: "Review payment methods", url: appUrl("/admin/payments?tab=wallets") },
+    footnote: "If you didn't make this change, turn the method off at once and change your password.",
+  });
+}
+
 /* -------------------------------------------------------------------------- */
 /*  Support                                                                   */
 /* -------------------------------------------------------------------------- */

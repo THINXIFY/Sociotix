@@ -1,12 +1,15 @@
 import "server-only";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { CRYPTO_OPTION_IDS, CRYPTO_OPTIONS, type CryptoOptionId, type CryptoOptionPublic, explorerAddressUrl, isCryptoOptionId } from "@/lib/crypto-payments";
 import { audit } from "../../audit";
 import type { Db, Executor } from "../../db/client";
-import { cryptoPaymentOptions, platformSettings, users } from "../../db/schema";
+import { cryptoPaymentOptions, platformSettings, roles, staffMembers, users } from "../../db/schema";
 import { type Env, getEnv } from "../../env";
+import { sendEmail } from "../../email";
+import { walletAddressChangedMessage } from "../../email/templates";
 import { AppError, errors } from "../../errors";
+import { logger } from "../../log";
 import { checkAddress } from "./addresses";
 import type { ChainEndpoints } from "./chain";
 
@@ -17,7 +20,8 @@ import type { ChainEndpoints } from "./chain";
  *  - only the five fixed options exist; no other coin or network can be added;
  *  - an address must pass its checksum to be stored;
  *  - a changed address is switched off automatically and must be confirmed by a DIFFERENT staff member, and the
- *    wallet's ownership verified again, before it can be enabled;
+ *    wallet's ownership verified again, before it can be enabled — except that an active OWNER may change an address
+ *    and turn it back on alone (re-authenticated, address typed twice, every owner emailed);
  *  - customers see an option only when it's enabled AND crypto payments are switched on for the deployment.
  */
 
@@ -116,6 +120,7 @@ export async function optionsForStaff(db: Executor, viewerUserId?: string) {
   const rows = await listOptions(db);
   const who = await names(db, rows.flatMap((r) => [r.addressSetBy, r.addressConfirmedBy, r.ownershipVerifiedBy, r.updatedBy]));
   const on = await cryptoSwitchedOn(db);
+  const owner = viewerUserId ? await isActiveOwner(db, viewerUserId) : false;
   return {
     switchedOn: on,
     envOn: cryptoEnvOn(),
@@ -126,7 +131,8 @@ export async function optionsForStaff(db: Executor, viewerUserId?: string) {
       const check = checkAddress(meta, r.address);
       const blockers: string[] = [];
       if (!check.ok) blockers.push(`The stored address is invalid: ${check.reason}`);
-      if (!r.addressConfirmedAt) blockers.push(r.addressSetBy && r.addressSetBy === viewerUserId ? "You entered this address, so a different staff member must confirm it." : "A second staff member must confirm this address against the wallet.");
+      const mine = Boolean(viewerUserId && r.addressSetBy === viewerUserId);
+      if (!r.addressConfirmedAt) blockers.push(mine && !owner ? "You entered this address, so a different staff member must confirm it." : owner ? "Check this address against your wallet app and turn it on." : "A second staff member must confirm this address against the wallet.");
       if (!r.ownershipVerifiedAt) blockers.push("Wallet ownership hasn't been verified yet.");
       if (!on) blockers.push("Crypto payments are switched off for this deployment (PAYMENTS_CRYPTO_ENABLED=false).");
       return {
@@ -148,7 +154,9 @@ export async function optionsForStaff(db: Executor, viewerUserId?: string) {
         confirmationBounds: meta.confirmations,
         addressSetAt: r.addressSetAt.toISOString(),
         addressSetBy: r.addressSetBy ? (who.get(r.addressSetBy) ?? "Staff") : "Launch brief (seeded)",
-        addressSetByMe: Boolean(viewerUserId && r.addressSetBy === viewerUserId),
+        addressSetByMe: mine,
+        /** This viewer entered the address and isn't an owner, so someone else must confirm it. */
+        needsSecondPerson: mine && !r.addressConfirmedAt && !owner,
         confirmed: r.addressConfirmedAt ? { at: r.addressConfirmedAt.toISOString(), by: who.get(r.addressConfirmedBy!) ?? "Staff" } : null,
         ownership: r.ownershipVerifiedAt ? { at: r.ownershipVerifiedAt.toISOString(), by: who.get(r.ownershipVerifiedBy!) ?? "Staff", evidence: r.ownershipEvidence } : null,
         canEnable: blockers.length === 0 || (blockers.length === 1 && !on),
@@ -270,10 +278,12 @@ export const quickSetupSchema = z
  * deposits, Security settings, Payments: Manage — the owner by default) in a re-authenticated session. For each
  * wallet it records, under that person's name and in the audit log, the same three things as the separate steps:
  * the address was checked against the wallet app, Sociotix controls the wallet (their attestation), and it's enabled.
- * The two-person rule for a CHANGED address still applies: whoever entered an address can't confirm it.
+ * The two-person rule for a CHANGED address still applies: whoever entered an address can't confirm it, unless
+ * they're an active owner (OWNER-ADDR-01).
  */
 export async function quickSetupOptions(db: Db, staff: Staff, raw: unknown, client: Client = {}) {
   const input = quickSetupSchema.parse(raw);
+  const owner = await isActiveOwner(db, staff.userId);
   if (SECRET_LIKE.test(input.note)) throw new AppError("VALIDATION_FAILED", "Never enter a private key, seed phrase or recovery phrase.", { details: { field: "note" } });
   const ids = [...new Set(input.ids)];
   return db.transaction(async (tx) => {
@@ -282,7 +292,7 @@ export async function quickSetupOptions(db: Db, staff: Staff, raw: unknown, clie
       const row = await lockOption(tx, id);
       const meta = CRYPTO_OPTIONS[row.id as CryptoOptionId];
       if (!checkAddress(meta, row.address).ok) throw errors.conflict(`${meta.asset} (${meta.networkLabel}): the stored address is invalid. Replace it first.`);
-      if (!row.addressConfirmedAt && row.addressSetBy === staff.userId)
+      if (!row.addressConfirmedAt && row.addressSetBy === staff.userId && !owner)
         throw errors.conflict(`${meta.asset} (${meta.networkLabel}): you entered this address, so a different staff member must confirm it.`);
       const now = new Date();
       const set: Partial<typeof cryptoPaymentOptions.$inferInsert> = { enabled: true, updatedBy: staff.userId, updatedAt: now };
@@ -297,4 +307,89 @@ export async function quickSetupOptions(db: Db, staff: Staff, raw: unknown, clie
     }
     return done;
   });
+}
+
+/* Owner address change ---------------------------------------------------------- */
+
+/** The person is an active staff member with the owner role. The database checks the same thing (0032). */
+export async function isActiveOwner(db: Executor, userId: string) {
+  const [row] = await db
+    .select({ id: staffMembers.id })
+    .from(staffMembers)
+    .innerJoin(roles, eq(roles.id, staffMembers.roleId))
+    .where(and(eq(staffMembers.userId, userId), eq(staffMembers.status, "active"), eq(roles.key, "owner")))
+    .limit(1);
+  return Boolean(row);
+}
+
+export const ownerAddressSchema = z
+  .object({
+    address: z.string().trim().min(10).max(120),
+    /** Typed (or pasted) a second time, so a slip or a swapped clipboard is caught. */
+    repeat: z.string().trim().min(10).max(120),
+    /** "I copied this from the Receive screen of a wallet Sociotix controls." */
+    controlsWallet: z.literal(true, { message: "Confirm that Sociotix controls this wallet." }),
+    /** Switch the method on for customers straight away. */
+    turnOn: z.boolean(),
+  })
+  .strict();
+
+const short = (a: string) => (a.length > 16 ? `${a.slice(0, 8)}…${a.slice(-6)}` : a);
+
+/**
+ * OWNER-ADDR-01: an active owner (Security settings, re-authenticated) replaces a receiving address and, if they
+ * choose, turns the method straight back on — confirming the address and attesting ownership under their own name.
+ * Every step is in the audit log, and every active owner is emailed. Other staff use setOptionAddress, which still
+ * needs a second person.
+ */
+export async function ownerChangeAddress(db: Db, staff: Staff, id: string, raw: unknown, client: Client = {}) {
+  const input = ownerAddressSchema.parse(raw);
+  if (!(await isActiveOwner(db, staff.userId))) throw new AppError("FORBIDDEN", "Only the owner can change an address and turn it on alone. A second staff member must confirm addresses you change.");
+  const result = await db.transaction(async (tx) => {
+    const row = await lockOption(tx, id);
+    const meta = CRYPTO_OPTIONS[row.id as CryptoOptionId];
+    const check = checkAddress(meta, input.address);
+    if (!check.ok) throw new AppError("VALIDATION_FAILED", check.reason, { details: { field: "address" } });
+    const again = checkAddress(meta, input.repeat);
+    if (!again.ok || again.normalized !== check.normalized) throw new AppError("VALIDATION_FAILED", "The two addresses don't match. Paste the same address in both boxes.", { details: { field: "repeat" } });
+    if (check.normalized === row.address) throw errors.conflict("That's already the receiving address.");
+    const now = new Date();
+    // 1. The new address (the trigger switches the method off and clears the old checks).
+    await tx.update(cryptoPaymentOptions).set({ address: check.normalized, addressSetBy: staff.userId, updatedBy: staff.userId, updatedAt: now }).where(eq(cryptoPaymentOptions.id, row.id));
+    // 2. The owner confirms it and attests ownership; on again if asked.
+    await tx
+      .update(cryptoPaymentOptions)
+      .set({
+        addressConfirmedBy: staff.userId,
+        addressConfirmedAt: now,
+        ownershipVerifiedBy: staff.userId,
+        ownershipVerifiedAt: now,
+        ownershipEvidence: "owner attestation: changed the address in the admin panel, typed it twice, and confirmed that Sociotix controls this wallet.",
+        enabled: input.turnOn,
+        updatedBy: staff.userId,
+        updatedAt: now,
+      })
+      .where(eq(cryptoPaymentOptions.id, row.id));
+    const base = { actorUserId: staff.userId, actorType: "staff" as const, targetType: "crypto_payment_option", targetId: row.id, ip: client.ip, userAgent: client.userAgent };
+    await audit(tx, { ...base, action: "crypto.address_changed", before: { address: row.address, enabled: row.enabled }, after: { address: check.normalized, enabled: false, via: "owner_change" } });
+    await audit(tx, { ...base, action: "crypto.address_confirmed", after: { address: check.normalized, via: "owner_change" } });
+    await audit(tx, { ...base, action: "crypto.ownership_verified", after: { address: check.normalized, method: "owner_attestation", via: "owner_change" } });
+    if (input.turnOn) await audit(tx, { ...base, action: "crypto.option_updated", before: { enabled: false }, after: { enabled: true, via: "owner_change" } });
+    return { method: `${meta.asset} (${meta.networkLabel})`, previous: displayAddress(row.id as CryptoOptionId, row.address), next: check.display };
+  });
+  // After commit: tell every active owner. A mail problem never undoes the change.
+  try {
+    const [me] = await db.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, staff.userId)).limit(1);
+    const owners = await db
+      .select({ email: users.email })
+      .from(staffMembers)
+      .innerJoin(roles, eq(roles.id, staffMembers.roleId))
+      .innerJoin(users, eq(users.id, staffMembers.userId))
+      .where(and(eq(staffMembers.status, "active"), eq(roles.key, "owner")));
+    const at = `${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`;
+    for (const o of owners)
+      await sendEmail(walletAddressChangedMessage(o.email, { ...result, previous: short(result.previous), by: me?.name || me?.email || "Owner", at, on: input.turnOn })).catch((err) => logger().error({ err }, "wallet change notice failed"));
+  } catch (err) {
+    logger().error({ err }, "wallet change notice failed");
+  }
 }

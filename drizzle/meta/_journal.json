@@ -225,6 +225,13 @@
       "when": 1795970788008,
       "tag": "0031_staff_pin",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796010595524,
+      "tag": "0032_owner_address_change",
+      "breakpoints": true
     }
   ]
 }

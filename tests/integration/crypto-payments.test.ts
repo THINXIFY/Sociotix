@@ -18,8 +18,9 @@ import { resetEnvCache } from "@/server/env";
 import { AppError } from "@/server/errors";
 import { tronHex20 } from "@/server/payments/crypto/addresses";
 import { setChainFetcherForTests, TRANSFER_TOPIC } from "@/server/payments/crypto/chain";
-import { confirmOptionAddress, optionsForStaff, quickSetupOptions, SEED_RECEIVING_ADDRESSES, setOptionAddress, updateOptionSettings, verifyOptionOwnership } from "@/server/payments/crypto/options";
+import { confirmOptionAddress, optionsForStaff, ownerChangeAddress, quickSetupOptions, SEED_RECEIVING_ADDRESSES, setOptionAddress, updateOptionSettings, verifyOptionOwnership } from "@/server/payments/crypto/options";
 import { POST as setupRoute } from "@/app/api/admin/payments/crypto/options/setup/route";
+import { POST as ownerAddressRoute } from "@/app/api/admin/payments/crypto/options/[id]/owner-address/route";
 import {
   approveCryptoPayment,
   createCryptoPayment,
@@ -38,7 +39,7 @@ import { reconcile } from "@/server/payments/reconcile";
 import { walletSummary } from "@/server/wallet/wallet";
 import { runMigrations } from "../../scripts/db/migrate";
 import { seedReferenceData } from "../../scripts/db/seed";
-import { makeCustomer, makeStaff, signInAs } from "./auth-helpers";
+import { lastEmailTo, makeCustomer, makeStaff, signInAs } from "./auth-helpers";
 import { fundWallet, sqlState } from "./helpers";
 
 /*
@@ -766,15 +767,75 @@ describe("one-step wallet setup (admin-friendly)", () => {
     expect((await cryptoAvailability(db)).options.map((o) => o.id)).toEqual(expect.arrayContaining(["eth", "bnb_bep20", "usdt_trc20"]));
   });
 
-  it("keeps the two-person rule for an address the same person changed, all or nothing", async () => {
-    // The owner changed BTC's address earlier in this file, so they can't confirm it themselves.
+  it("keeps the two-person rule for an address a non-owner changed, all or nothing", async () => {
+    // A finance reviewer changes BTC's address, so they can't confirm it themselves.
+    await setOptionAddress(db, staffOf(A), "btc", { address: "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4" });
     const before = await db.select().from(cryptoPaymentOptions).where(eq(cryptoPaymentOptions.id, "usdt_bep20"));
-    expect(await codeOf(quickSetupOptions(db, staffOf(owner), { ids: ["usdt_bep20", "btc"], addressesMatch: true, controlsWallets: true }))).toBe("CONFLICT");
+    expect(await codeOf(quickSetupOptions(db, staffOf(A), { ids: ["usdt_bep20", "btc"], addressesMatch: true, controlsWallets: true }))).toBe("CONFLICT");
+    // The database refuses it too, even written directly.
+    expect(await sqlState(db.update(cryptoPaymentOptions).set({ addressConfirmedBy: A.user.id, addressConfirmedAt: new Date() }).where(eq(cryptoPaymentOptions.id, "btc")))).toBe("SV015");
+    expect((await optionsForStaff(db, A.user.id)).options.find((o) => o.id === "btc")).toMatchObject({ needsSecondPerson: true });
     // Nothing changed for the wallet listed first either (one transaction).
     expect(await db.select().from(cryptoPaymentOptions).where(eq(cryptoPaymentOptions.id, "usdt_bep20"))).toEqual(before);
     // Switching off still works with a single change, and switches them off for customers.
     await updateOptionSettings(db, staffOf(owner), "eth", { enabled: false });
     await updateOptionSettings(db, staffOf(owner), "bnb_bep20", { enabled: false });
+    expect((await cryptoAvailability(db)).options.map((o) => o.id)).toEqual(["usdt_trc20"]);
+  });
+});
+
+describe("owner changes a receiving address alone (OWNER-ADDR-01)", () => {
+  const NEW_BTC = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
+  const post = (id: string, body: object) =>
+    (ownerAddressRoute as unknown as (r: Request, c: unknown) => Promise<Response>)(new Request(`${ORIGIN}/api/admin/payments/crypto/options/${id}/owner-address`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/json" }, body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+
+  it("only an active owner, with the address typed twice, the wallet confirmed and a fresh re-authentication", async () => {
+    const body = { address: NEW_BTC, repeat: NEW_BTC, controlsWallet: true, turnOn: true };
+    expect(await codeOf(ownerChangeAddress(db, staffOf(A), "btc", body))).toBe("FORBIDDEN");
+    expect(await codeOf(ownerChangeAddress(db, staffOf(owner), "btc", { ...body, repeat: "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4" }))).toBe("VALIDATION_FAILED");
+    expect(await codeOf(ownerChangeAddress(db, staffOf(owner), "btc", { ...body, address: "1AKBC7Puuqpp5Voqqbe6kiMETma9aYLQpE", repeat: "1AKBC7Puuqpp5Voqqbe6kiMETma9aYLQpE" }))).toBe("VALIDATION_FAILED"); // bad checksum
+    expect(await codeOf(ownerChangeAddress(db, staffOf(owner), "btc", { ...body, controlsWallet: false }))).toBe("ZOD");
+    expect(await codeOf(ownerChangeAddress(db, staffOf(owner), "doge", body))).toBe("NOT_FOUND");
+    // Route: a finance reviewer lacks Security settings; the owner must re-authenticate first.
+    signInAs("staff", A.token);
+    await markReauthenticated(db, A.sessionId);
+    expect((await post("btc", body)).status).toBe(403);
+    signInAs("staff", owner.token);
+    const fresh = await makeStaff(db, "owner");
+    signInAs("staff", fresh.token);
+    const r = await post("btc", body);
+    expect(((await r.json()) as { error: { code: string } }).error.code).toBe("REAUTH_REQUIRED");
+    expect((await db.select().from(cryptoPaymentOptions).where(eq(cryptoPaymentOptions.id, "btc")))[0]!.address).not.toBe(NEW_BTC);
+  });
+
+  it("changes the address and turns it straight on, audited under the owner, and emails every owner", async () => {
+    setCrypto(true);
+    signInAs("staff", owner.token);
+    await markReauthenticated(db, owner.sessionId);
+    const r = await post("btc", { address: NEW_BTC, repeat: ` ${NEW_BTC} `, controlsWallet: true, turnOn: true });
+    expect(r.status).toBe(200);
+    const view = (await r.json()) as { options: { id: string; live: boolean; address: string }[] };
+    expect(view.options.find((o) => o.id === "btc")).toMatchObject({ live: true, address: NEW_BTC });
+    const [btc] = await db.select().from(cryptoPaymentOptions).where(eq(cryptoPaymentOptions.id, "btc"));
+    expect(btc).toMatchObject({ address: NEW_BTC, enabled: true, addressSetBy: owner.user.id, addressConfirmedBy: owner.user.id, ownershipVerifiedBy: owner.user.id });
+    const audits = await db.select({ a: auditLog.action, after: auditLog.after }).from(auditLog).where(and(eq(auditLog.targetType, "crypto_payment_option"), eq(auditLog.targetId, "btc"), eq(auditLog.actorUserId, owner.user.id)));
+    const via = audits.filter((x) => (x.after as { via?: string } | null)?.via === "owner_change").map((x) => x.a);
+    expect(via).toEqual(expect.arrayContaining(["crypto.address_changed", "crypto.address_confirmed", "crypto.ownership_verified", "crypto.option_updated"]));
+    const mail = lastEmailTo(owner.user.email)!;
+    expect(mail.kind).toBe("wallet_address_changed");
+    expect(mail.text).toContain(NEW_BTC);
+    expect((await cryptoAvailability(db)).options.map((o) => o.id)).toContain("btc");
+    // Same address again: refused.
+    expect(await codeOf(ownerChangeAddress(db, staffOf(owner), "btc", { address: NEW_BTC, repeat: NEW_BTC, controlsWallet: true, turnOn: true }))).toBe("CONFLICT");
+  });
+
+  it("can leave the new address OFF, ready to switch on with one click", async () => {
+    await ownerChangeAddress(db, staffOf(owner), "btc", { address: SEED_RECEIVING_ADDRESSES.btc, repeat: SEED_RECEIVING_ADDRESSES.btc, controlsWallet: true, turnOn: false });
+    const [btc] = await db.select().from(cryptoPaymentOptions).where(eq(cryptoPaymentOptions.id, "btc"));
+    expect(btc).toMatchObject({ address: SEED_RECEIVING_ADDRESSES.btc, enabled: false, addressConfirmedBy: owner.user.id });
+    expect((await cryptoAvailability(db)).options.map((o) => o.id)).not.toContain("btc");
+    await updateOptionSettings(db, staffOf(owner), "btc", { enabled: true });
+    await updateOptionSettings(db, staffOf(owner), "btc", { enabled: false });
     expect((await cryptoAvailability(db)).options.map((o) => o.id)).toEqual(["usdt_trc20"]);
   });
 });
