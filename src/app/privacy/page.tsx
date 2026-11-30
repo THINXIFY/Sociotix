@@ -4,7 +4,7 @@ import { PRIVACY_DESCRIPTION, PRIVACY_TITLE, PrivacyPolicy } from "@/components/
 import { JsonLd } from "@/components/seo/json-ld";
 import { Footer } from "@/components/site/footer";
 import { Header } from "@/components/site/public-header";
-import { PRIVACY_PATH, privacyPolicyPublished } from "@/lib/legal/privacy";
+import { PRIVACY_PATH, PRIVACY_POLICY, privacyPolicyPublished } from "@/lib/legal/privacy";
 import { breadcrumbs, graph, webPage } from "@/lib/seo/schema";
 import { SITE } from "@/lib/seo/site";
 
@@ -32,7 +32,7 @@ export default function PrivacyPage() {
       <Footer page="other" />
       <JsonLd
         data={graph(
-          webPage({ path: PRIVACY_PATH, name: PRIVACY_TITLE, description: PRIVACY_DESCRIPTION }),
+          webPage({ path: PRIVACY_PATH, name: PRIVACY_TITLE, description: PRIVACY_DESCRIPTION, dateModified: PRIVACY_POLICY.lastUpdated }),
           breadcrumbs([
             { name: SITE.name, path: "/" },
             { name: "Privacy Policy", path: PRIVACY_PATH },

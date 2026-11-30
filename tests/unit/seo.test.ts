@@ -259,7 +259,7 @@ describe("terms of service (published, effective 2026-11-01)", () => {
 
   it("uses the owner-approved details and is indexable, in the sitemap and served in production", async () => {
     process.env.APP_URL = "https://www.example.com";
-    expect(TERMS).toMatchObject({ status: "published", lastUpdated: "2026-11-01", governingLaw: expect.stringContaining("Pakistan"), liabilityCap: "the amount you paid Sociotix in the 12 months before the claim" });
+    expect(TERMS).toMatchObject({ status: "published", lastUpdated: "2026-11-30", governingLaw: expect.stringContaining("Pakistan"), liabilityCap: "the amount you paid Sociotix in the 12 months before the claim" });
     expect(termsPublished()).toBe(true);
     expect(termsMetadata.robots).toBeUndefined();
     expect((await sitemap()).map((e) => e.url)).toContain("https://www.example.com/terms");

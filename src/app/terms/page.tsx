@@ -4,7 +4,7 @@ import { TERMS_DESCRIPTION, TERMS_TITLE, TermsOfService } from "@/components/leg
 import { JsonLd } from "@/components/seo/json-ld";
 import { Footer } from "@/components/site/footer";
 import { Header } from "@/components/site/public-header";
-import { TERMS_PATH, termsPublished } from "@/lib/legal/terms";
+import { TERMS, TERMS_PATH, termsPublished } from "@/lib/legal/terms";
 import { breadcrumbs, graph, webPage } from "@/lib/seo/schema";
 import { SITE } from "@/lib/seo/site";
 
@@ -32,7 +32,7 @@ export default function TermsPage() {
       <Footer page="other" />
       <JsonLd
         data={graph(
-          webPage({ path: TERMS_PATH, name: TERMS_TITLE, description: TERMS_DESCRIPTION }),
+          webPage({ path: TERMS_PATH, name: TERMS_TITLE, description: TERMS_DESCRIPTION, dateModified: TERMS.lastUpdated }),
           breadcrumbs([
             { name: SITE.name, path: "/" },
             { name: "Terms of Service", path: TERMS_PATH },
