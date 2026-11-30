@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { BadgeCheck, BookOpen, Check, CircleX, Clock, Copy, Gift, Link2, Lock, type LucideIcon, Mail, MailCheck, RefreshCw, Share2, ShieldCheck, Trophy, UserPlus, Users } from "lucide-react";
+import { BadgeCheck, BookOpen, Check, CircleX, Clock, Copy, Gift, Link2, Lock, type LucideIcon, Mail, MailCheck, RefreshCw, Share2, ShieldCheck, Trophy, UserPlus, Users, Wallet } from "lucide-react";
 import { ConfirmDialog } from "@/components/dashboard/account-ui";
 import { api, ApiError } from "@/lib/live-account";
 import { formatDate } from "@/lib/i18n";
@@ -96,7 +96,8 @@ export function LiveReferrals() {
 function Loaded({ data, onChange }: { data: Data; onChange: (d: Data) => void }) {
   return (
     <>
-      <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+      <Earnings data={data} />
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
         <ShareCard data={data} onChange={onChange} />
         <Progress data={data} />
       </div>
@@ -110,6 +111,44 @@ function Loaded({ data, onChange }: { data: Data; onChange: (d: Data) => void })
         <Faq />
       </div>
     </>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Earnings                                                                  */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * What referring has earned so far, stated plainly. No commission program is active (rewards are badges only), so
+ * this never shows a money amount; it says so instead of leaving customers to look for one.
+ */
+function Earnings({ data }: { data: Data }) {
+  const unlocked = data.rewards.items.filter((r) => r.state === "earned" || r.state === "redeemed").length;
+  const stats = [
+    { label: "Qualified friends", value: String(data.rewards.qualified) },
+    { label: "Badges unlocked", value: `${unlocked} of ${data.rewards.items.length}` },
+  ];
+  return (
+    <section aria-labelledby="earnings-heading" className={cn(card, "mt-6 grid grid-cols-2 gap-3 p-5 sm:p-6 md:gap-4 md:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)] md:items-center")}>
+      <div className="col-span-2 flex min-w-0 items-start gap-3.5 md:col-span-1">
+        <span className={cn("grid size-11 shrink-0 place-items-center rounded-2xl bg-primary/[0.08] dark:bg-primary/20", accent)} aria-hidden>
+          <Wallet className="size-5" />
+        </span>
+        <div className="min-w-0">
+          <h2 id="earnings-heading" className="flex flex-wrap items-center gap-2 font-heading font-bold">
+            Commission earned
+            <span className="inline-flex h-6 items-center rounded-full bg-muted px-2.5 text-[0.72rem] font-semibold text-muted-foreground">Not active yet</span>
+          </h2>
+          <p className="mt-1 text-[0.85rem] text-pretty text-muted-foreground">Referrals earn badges for now, not money. If paid rewards start, your earnings will appear here, and we&apos;ll publish the rules first.</p>
+        </div>
+      </div>
+      {stats.map((x) => (
+        <div key={x.label} className="rounded-2xl border bg-surface px-4 py-3 dark:border-transparent">
+          <p className="text-[0.78rem] font-medium text-muted-foreground">{x.label}</p>
+          <p className="mt-1 font-heading text-[1.4rem] leading-none font-extrabold tabular-nums">{x.value}</p>
+        </div>
+      ))}
+    </section>
   );
 }
 
