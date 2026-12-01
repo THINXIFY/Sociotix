@@ -8,7 +8,7 @@ import { usePathname } from "next/navigation";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { Languages } from "lucide-react";
 import { Logo } from "@/components/brand";
-import { ThemeToggle } from "@/components/site/header";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { LANGUAGE_BY_CODE, t, TRANSLATED_PATHS, useDisplaySettings } from "@/lib/i18n";

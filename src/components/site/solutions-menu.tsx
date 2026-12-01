@@ -5,9 +5,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Accordion } from "@base-ui/react/accordion";
 import { NavigationMenu } from "@base-ui/react/navigation-menu";
-import { motion } from "motion/react";
 import { ArrowRight, ChevronDown, LayoutGrid, Lock, type LucideIcon, Package, Share2, Sparkles, Store, Wand2, Workflow } from "lucide-react";
-import { NAV_INDICATOR_ID, navIndicator, navIndicatorTransition, navItem, navItemActive, navItemIdle } from "@/components/site/nav-styles";
+import { navIndicator, navItem, navItemActive, navItemIdle } from "@/components/site/nav-styles";
 import { popupSurface } from "@/components/ui/menu";
 import { CATALOG_TOTALS } from "@/lib/catalog";
 import { cn } from "@/lib/utils";
@@ -73,7 +72,7 @@ export function SolutionsMenuItem({ highlighted, signedIn = false }: { highlight
       <NavigationMenu.Trigger
         className={cn(navItem, "group data-popup-open:bg-foreground/[0.055] data-popup-open:text-foreground dark:data-popup-open:bg-white/[0.07]", highlighted || current ? navItemActive : navItemIdle)}
       >
-        {highlighted ? <motion.span layoutId={NAV_INDICATOR_ID} aria-hidden className={navIndicator} transition={navIndicatorTransition} /> : null}
+        {highlighted ? <span aria-hidden className={navIndicator} /> : null}
         More Solutions
         <NavigationMenu.Icon className="flex">
           <ChevronDown className="size-3.5 text-foreground/40 transition-[transform,color] duration-200 group-hover:text-foreground/70 group-data-popup-open:rotate-180 group-data-popup-open:text-primary motion-reduce:transition-none dark:group-data-popup-open:text-[#b9a6ff]" aria-hidden />
@@ -100,12 +99,7 @@ export function SolutionsMenuItem({ highlighted, signedIn = false }: { highlight
                         className="group/item relative flex items-center gap-3 rounded-lg px-2.5 py-2 outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
                       >
                         {isActive ? (
-                          <motion.span
-                            layoutId="solutions-highlight"
-                            aria-hidden
-                            className="absolute inset-0 rounded-lg bg-muted dark:bg-white/[0.06]"
-                            transition={{ type: "spring", stiffness: 520, damping: 40, mass: 0.6 }}
-                          />
+                          <span aria-hidden className="absolute inset-0 rounded-lg bg-muted dark:bg-white/[0.06]" />
                         ) : null}
                         {isCurrent && !isActive ? <span aria-hidden className="absolute inset-0 rounded-lg bg-primary/[0.06] dark:bg-primary/15" /> : null}
                         <span
@@ -141,9 +135,9 @@ export function SolutionsMenuItem({ highlighted, signedIn = false }: { highlight
         {/* What the highlighted destination offers (the link text already carries this for screen readers). */}
         <p aria-hidden className="mt-2 flex h-9 items-center gap-2 rounded-lg bg-muted/50 px-3 text-[0.78rem] text-muted-foreground dark:bg-white/[0.03]">
           <span className={cn("size-1.5 shrink-0 rounded-full transition-colors duration-150", activeItem ? "bg-primary" : "bg-lime")} />
-          <motion.span key={hint} initial={{ opacity: 0, y: 2 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }} className="truncate">
+          <span key={hint} className="truncate">
             {hint}
-          </motion.span>
+          </span>
         </p>
       </NavigationMenu.Content>
     </NavigationMenu.Item>

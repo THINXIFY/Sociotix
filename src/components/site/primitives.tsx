@@ -1,7 +1,4 @@
-"use client";
-
 import * as React from "react";
-import { motion } from "motion/react";
 import {
   CircleCheck,
   Eye,
@@ -92,16 +89,12 @@ export function Reveal({
   className?: string;
   delay?: number;
 }) {
+  // PERF-01: a CSS scroll-driven reveal (no JavaScript, works in server components). Browsers without
+  // animation-timeline show the content as is; reduced motion turns it off.
   return (
-    <motion.div
-      className={className}
-      initial={{ opacity: 0, y: 18 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, margin: "0px 0px -60px 0px" }}
-      transition={{ duration: 0.55, delay, ease: [0.22, 1, 0.36, 1] }}
-    >
+    <div className={cn("sv-reveal", className)} style={delay ? ({ "--sv-reveal-delay": `${Math.round(delay * 100)}%` } as React.CSSProperties) : undefined}>
       {children}
-    </motion.div>
+    </div>
   );
 }
 

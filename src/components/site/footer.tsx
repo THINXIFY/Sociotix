@@ -4,7 +4,7 @@ import Link from "next/link";
 import { ArrowRight, Share2, Sparkles } from "lucide-react";
 import { CookieSettingsButton } from "@/components/analytics/tag-manager";
 import { Logo } from "@/components/brand";
-import { ThemeToggle } from "@/components/site/header";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { PRIVACY_PATH, privacyPolicyPublished } from "@/lib/legal/privacy";
 import { TERMS_PATH, termsPublished } from "@/lib/legal/terms";
 import { servicePagePath, SERVICES_PATH } from "@/lib/seo/service-pages";

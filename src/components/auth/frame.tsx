@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ShieldCheck } from "lucide-react";
 import { Logo, PlatformTile } from "@/components/brand";
-import { ThemeToggle } from "@/components/site/header";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { CATALOG_TOTALS, PLATFORMS } from "@/lib/catalog";
 import { cn } from "@/lib/utils";
 

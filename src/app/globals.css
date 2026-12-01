@@ -675,3 +675,25 @@ html:is(:lang(ar), :lang(ur)) .tabular-nums {
   content-visibility: auto;
   contain-intrinsic-size: auto 1200px;
 }
+
+/* PERF-01: scroll-in reveal without JavaScript. Progressive: browsers without scroll-driven animations show the
+   content immediately; reduced motion turns it off. */
+@keyframes sv-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .sv-reveal {
+      animation: sv-reveal linear both;
+      animation-timeline: view();
+      animation-range: entry calc(0% + var(--sv-reveal-delay, 0%)) entry calc(40% + var(--sv-reveal-delay, 0%));
+    }
+  }
+}

@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { Logo, PlatformTile } from "@/components/brand";
-import { ThemeToggle } from "@/components/site/header";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ACTIVITY, ADMIN_CUSTOMERS, ADMIN_DEPOSITS, ADMIN_ORDERS, ADMIN_SUMMARY, ADMIN_TICKETS, ago, ATTENTION, CUSTOMER_BY_ID, orderService } from "@/lib/admin-demo";

@@ -3,17 +3,18 @@
 import * as React from "react";
 import Link from "next/link";
 import { useTheme } from "next-themes";
-import { motion } from "motion/react";
 import { NavigationMenu } from "@base-ui/react/navigation-menu";
 import { Menu, Moon, Sparkles, Sun } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Logo } from "@/components/brand";
 import { HeaderAccount, type HeaderViewer, MobileAccount } from "@/components/site/header-account";
-import { controlIcon, controlOutline, NAV_INDICATOR_ID, navIndicator, navIndicatorTransition, navItem, navItemActive, navItemIdle } from "@/components/site/nav-styles";
+import { controlIcon, controlOutline, navIndicator, navItem, navItemActive, navItemIdle } from "@/components/site/nav-styles";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { MobileSolutions, SolutionsMenuItem, SolutionsMenuPortal } from "@/components/site/solutions-menu";
 import { cn } from "@/lib/utils";
+import { ThemeToggle } from "@/components/theme-toggle";
+
+export { ThemeToggle };
 
 export const NAV = [
   { label: "Home", href: "#top" },
@@ -64,22 +65,6 @@ function useScrolled() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
   return scrolled;
-}
-
-export function ThemeToggle({ className }: { className?: string }) {
-  const { resolvedTheme, setTheme } = useTheme();
-  return (
-    <Button
-      variant="ghost"
-      size="icon"
-      className={cn("size-9 rounded-full", className)}
-      aria-label="Toggle dark mode"
-      onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-    >
-      <Moon className="size-[1.1rem] dark:hidden" aria-hidden />
-      <Sun className="hidden size-[1.1rem] dark:block" aria-hidden />
-    </Button>
-  );
 }
 
 /** The header's theme control: the compact icon button, with a tooltip naming what it will do. */
@@ -162,7 +147,7 @@ export function Header({ page = "home", viewer = { kind: "guest" } }: { page?: "
                     aria-current={isActive ? "true" : undefined}
                     className={cn(navItem, isActive ? navItemActive : navItemIdle)}
                   >
-                    {isActive ? <motion.span layoutId={NAV_INDICATOR_ID} aria-hidden className={navIndicator} transition={navIndicatorTransition} /> : null}
+                    {isActive ? <span aria-hidden className={navIndicator} /> : null}
                     {item.label}
                   </a>
                 </li>

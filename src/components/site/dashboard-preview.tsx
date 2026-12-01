@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "motion/react";
 import {
   Bell,
   CheckCircle2,
@@ -61,13 +60,7 @@ export function DashboardPreview() {
         description="Balance, orders, history, notifications and support — designed to stay simple as your account grows."
       />
 
-      <motion.div
-        initial={{ opacity: 0, y: 40 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, margin: "0px 0px -80px 0px" }}
-        transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
-        className="relative mx-auto max-w-6xl"
-      >
+      <div className="sv-reveal relative mx-auto max-w-6xl">
         <div className="pointer-events-none absolute inset-x-20 -top-10 h-40 rounded-full bg-primary/20 blur-[90px]" aria-hidden />
         <div className="relative rounded-[1.75rem] border bg-card p-2 shadow-float">
           <div className="flex overflow-hidden rounded-[1.4rem] border bg-background" aria-label="Dashboard preview with sample data" role="img">
@@ -181,7 +174,7 @@ export function DashboardPreview() {
         <p className="mt-5 text-center text-xs text-muted-foreground">
           Visual preview of the planned customer dashboard. All figures are sample data.
         </p>
-      </motion.div>
+      </div>
     </Section>
   );
 }

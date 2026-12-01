@@ -26,7 +26,7 @@ import {
   TriangleAlert,
   Wallet,
 } from "lucide-react";
-import { ThemeToggle } from "@/components/site/header";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { type ActivityKind, DEMO_WALLET, money, usd } from "@/lib/demo-account";
 import { signOutAction } from "@/app/(auth)/actions";
 import { useViewer } from "@/components/auth/viewer";

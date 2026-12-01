@@ -1,6 +1,5 @@
 "use client";
 
-import { motion } from "motion/react";
 import {
   Check,
   FileText,
@@ -84,14 +83,11 @@ export function WhyChoose() {
 
       <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:grid-rows-[auto_auto_auto]">
         {FEATURES.map((f, i) => (
-          <motion.li
+          <li
             key={f.title}
-            initial={{ opacity: 0, y: 16 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true, margin: "0px 0px -40px 0px" }}
-            transition={{ duration: 0.5, delay: (i % 4) * 0.06 }}
+            style={{ "--sv-reveal-delay": `${(i % 4) * 4}%` } as React.CSSProperties}
             className={cn(
-              "group flex flex-col overflow-hidden rounded-3xl border bg-card p-2 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-float",
+              "sv-reveal group flex flex-col overflow-hidden rounded-3xl border bg-card p-2 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-float",
               f.span,
             )}
           >
@@ -116,7 +112,7 @@ export function WhyChoose() {
                 <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{f.body}</p>
               </div>
             </div>
-          </motion.li>
+          </li>
         ))}
       </ul>
     </Section>
