@@ -1,13 +1,10 @@
-import { article as chooseService } from "@/content/blog/choose-the-right-social-media-service";
-import { article as planMonth } from "@/content/blog/plan-a-month-of-social-content";
-import { article as captions } from "@/content/blog/write-captions-that-sound-like-you";
 import { richPlainText, runsText } from "./rich";
 import { BLOG_CATEGORIES, type BlogArticle, type BlogBlock, type BlogImage, type CategoryId } from "./types";
 
 export * from "./types";
 
-/** Every article file. To add one: create it in src/content/blog and list it here. */
-export const ALL_ARTICLES: BlogArticle[] = [chooseService, captions, planMonth];
+/** Article files (none today: posts are written in the admin). To add one: create it in src/content/blog and list it here. */
+export const ALL_ARTICLES: BlogArticle[] = [];
 
 export const BLOG_PATH = "/blog";
 export const articleHref = (a: Pick<BlogArticle, "slug">) => `${BLOG_PATH}/${a.slug}`;

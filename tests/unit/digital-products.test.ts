@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import sitemap from "@/app/sitemap";
 import { DigitalMarketplace } from "@/components/digital-products/marketplace";
 import { getMarketplace } from "@/server/digital-products/public";
-import { availableSorts, capabilities, COLLECTIONS, DIGITAL_CATEGORIES, type DigitalProduct, filterProducts, PREVIEW_PRODUCTS, priceLabel, sortProducts } from "@/lib/digital-products";
+import { availableSorts, capabilities, COLLECTIONS, DIGITAL_CATEGORIES, type DigitalProduct, filterProducts, priceLabel, sortProducts } from "@/lib/digital-products";
+import { SAMPLE_PRODUCTS as PREVIEW_PRODUCTS } from "../fixtures/digital-products";
 
 /* DP-01: the Digital Products Marketplace homepage (frontend only, preview data). */
 
@@ -18,8 +19,8 @@ describe("preview catalog", () => {
     expect(new Set(PREVIEW_PRODUCTS.map((p) => p.id)).size).toBe(PREVIEW_PRODUCTS.length);
   });
 
-  it("invents nothing: no prices, dates, ratings or sales; shown as a preview while nothing is published", async () => {
-    expect(await getMarketplace()).toEqual({ products: PREVIEW_PRODUCTS, preview: true });
+  it("lists nothing invented while nothing is published (no sample products ship)", async () => {
+    expect(await getMarketplace()).toEqual({ products: [], preview: true });
     for (const p of PREVIEW_PRODUCTS) {
       expect(p.price, p.id).toEqual({ kind: "unset" });
       expect(p.listedAt, p.id).toBeUndefined();

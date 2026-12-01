@@ -129,11 +129,9 @@ describe("posts", () => {
     const html = await call(createPost, { method: "POST", json: draft({ content: "<script>alert(1)</script>" }) });
     expect(html.status).toBe(400);
     expect((await call(createPost, { method: "POST", json: draft({ slug: "Not A Slug!" }) })).status).toBe(400);
-    const taken = await call(createPost, { method: "POST", json: draft({ slug: "choose-the-right-social-media-service" }) });
-    expect(taken.status).toBe(400);
-    expect(((await taken.json()) as { error: { field: string } }).error.field).toBe("slug");
     const p = await create();
     const dup = await call(createPost, { method: "POST", json: draft({ slug: p.slug }) });
+    expect(dup.status).toBe(400);
     expect(((await dup.json()) as { error: { field: string } }).error.field).toBe("slug");
     expect((await call(createPost, { method: "POST", json: { ...draft(), extra: "field" } })).status).toBe(400);
   });

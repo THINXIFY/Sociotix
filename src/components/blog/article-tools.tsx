@@ -35,6 +35,60 @@ export function ReadingProgress({ targetId }: { targetId: string }) {
   );
 }
 
+/**
+ * The article's contents list. It highlights the section being read (the last heading that has scrolled past the top
+ * fifth of the screen); without JavaScript it is a plain list of anchor links.
+ */
+export function ArticleContents({ items }: { items: { id: string; text: string }[] }) {
+  const [active, setActive] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    const els = items.map((t) => document.getElementById(t.id)).filter((el): el is HTMLElement => Boolean(el));
+    if (!els.length) return;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const line = window.innerHeight * 0.2 + 64;
+      let current: string | null = null;
+      for (const el of els) if (el.getBoundingClientRect().top <= line) current = el.id;
+      // At the very bottom, the last section is the one being read even if its heading never reached the line.
+      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) current = els[els.length - 1]!.id;
+      setActive(current);
+    };
+    const on = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener("scroll", on, { passive: true });
+    window.addEventListener("resize", on);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", on);
+      window.removeEventListener("resize", on);
+    };
+  }, [items]);
+  return (
+    <ol className="space-y-0.5 border-s">
+      {items.map((t) => {
+        const on = t.id === active;
+        return (
+          <li key={t.id}>
+            <a
+              href={`#${t.id}`}
+              aria-current={on ? "location" : undefined}
+              className={
+                "-ms-px block border-s-2 py-1.5 ps-4 text-[0.88rem] leading-snug transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:outline-none " +
+                (on ? "border-primary font-semibold text-foreground" : "border-transparent text-foreground/60 hover:border-foreground/25 hover:text-foreground")
+              }
+            >
+              {t.text}
+            </a>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 /** Copy link, native share where available, and plain share links (no tracking scripts). */
 export function ShareBar({ url, title }: { url: string; title: string }) {
   const [copied, setCopied] = React.useState(false);

@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { generateMetadata as blogMetadata } from "@/app/blog/page";
 import sitemap from "@/app/sitemap";
-import { ALL_ARTICLES, BLOG_CATEGORIES, type BlogArticle, filterCards, getArticle, headingId, isPublished, parseInline, publishedArticles, readingMinutes, relatedArticles, tableOfContents, toCard, visibleArticles } from "@/lib/blog";
+import { BLOG_CATEGORIES, type BlogArticle, filterCards, getArticle, headingId, isPublished, parseInline, publishedArticles, readingMinutes, relatedArticles, tableOfContents, toCard, visibleArticles } from "@/lib/blog";
 import { blogPosting } from "@/lib/seo/schema";
+import { SAMPLE_ARTICLES as ALL_ARTICLES } from "../fixtures/blog";
 
 const saved = { APP_URL: process.env.APP_URL, APP_ENV: process.env.APP_ENV };
 afterEach(() => {
@@ -44,8 +45,8 @@ describe("blog content", () => {
     expect(publishedArticles(list).map((a) => a.publishedAt)).toEqual(["2026-11-01", "2026-10-01"]);
     expect(visibleArticles(list, false)).toHaveLength(2);
     expect(visibleArticles(list, true)).toHaveLength(3);
-    expect(getArticle(ALL_ARTICLES[0].slug, false)).toBeNull();
-    expect(getArticle(ALL_ARTICLES[0].slug, true)?.slug).toBe(ALL_ARTICLES[0].slug);
+    // No article files ship (posts are written in the admin), so even former sample slugs resolve to nothing.
+    expect(getArticle(ALL_ARTICLES[0].slug, true)).toBeNull();
     expect(getArticle("does-not-exist", true)).toBeNull();
   });
 

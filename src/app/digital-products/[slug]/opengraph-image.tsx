@@ -1,6 +1,7 @@
 import { ImageResponse } from "next/og";
-import { PREVIEW_PRODUCTS, productCategoryName } from "@/lib/digital-products";
+import { productCategoryName } from "@/lib/digital-products";
 import { OG_SIZE, ogImage } from "@/lib/seo/og";
+import { withPlaceholder } from "@/lib/static-params";
 import { socialImageDataUri } from "@/server/blog/public";
 import { findMarketplaceProduct, getMarketplace } from "@/server/digital-products/public";
 
@@ -9,13 +10,14 @@ export const size = OG_SIZE;
 export const contentType = "image/png";
 
 export async function generateStaticParams() {
-  return (await getMarketplace()).products.map((p) => ({ slug: p.id }));
+  return withPlaceholder((await getMarketplace()).products.map((p) => ({ slug: p.id })));
 }
 
 /** The product's own social image when it's a JPEG or PNG; otherwise the branded card with its title. */
 export default async function Image({ params }: { params: Promise<{ slug: string }> }) {
   const slug = (await params).slug;
-  const p = (await findMarketplaceProduct(slug))?.product ?? PREVIEW_PRODUCTS[0];
+  const p = (await findMarketplaceProduct(slug))?.product;
+  if (!p) return ogImage({ eyebrow: "Sociotix Digital Products", title: "Digital Products Marketplace", subtitle: "Templates, prompts, planners and toolkits for social media work." });
   const photo = p.social?.image ? await socialImageDataUri(p.social.image.src) : null;
   if (photo)
     return new ImageResponse(

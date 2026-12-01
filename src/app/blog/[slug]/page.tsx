@@ -7,13 +7,14 @@ import { Header } from "@/components/site/public-header";
 import { ALL_ARTICLES, articleCategoryName, articleHref, isPublished } from "@/lib/blog";
 import { blogPosting, breadcrumbs, graph, organization, webPage } from "@/lib/seo/schema";
 import { absoluteUrl, SITE } from "@/lib/seo/site";
+import { withPlaceholder } from "@/lib/static-params";
 import { allVisibleArticles, findPublicArticle, liveAdminArticles } from "@/server/blog/public";
 
 type Props = { params: Promise<{ slug: string }> };
 
 /** File articles plus admin posts live at build time; posts published later render on first request (unknown slugs are 404'd by the proxy). */
 export async function generateStaticParams() {
-  return [...ALL_ARTICLES, ...(await liveAdminArticles())].map((a) => ({ slug: a.slug }));
+  return withPlaceholder([...ALL_ARTICLES, ...(await liveAdminArticles())].map((a) => ({ slug: a.slug })));
 }
 
 /** Articles are fully prerendered, so the page blocks rather than streams; an unknown slug is then always a real 404. */

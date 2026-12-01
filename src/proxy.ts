@@ -1,7 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { AI_TOOL_BY_SLUG } from "./lib/ai/registry";
 import { getArticle } from "./lib/blog";
-import { PREVIEW_PRODUCTS } from "./lib/digital-products";
 import { HELP_ARTICLE_BY_SLUG } from "./lib/help/articles";
 import { servicePlatform } from "./lib/seo/service-pages";
 import { resolvePublicSlug } from "./server/blog/posts";
@@ -57,7 +56,7 @@ async function blogRoute(request: NextRequest, pathname: string) {
   return notFound(request);
 }
 
-/** Digital products: a published product, or a concept page while nothing real is published yet. */
+/** Digital products: only published products exist; anything else is a real 404. */
 async function productRoute(request: NextRequest, pathname: string) {
   const [slug, ...rest] = pathname.slice("/digital-products/".length).split("/");
   // The marketplace's own social image lives at /digital-products/opengraph-image.
@@ -65,9 +64,8 @@ async function productRoute(request: NextRequest, pathname: string) {
   try {
     if (await resolvePublicProductSlug(getDb(), slug)) return NextResponse.next();
   } catch (e) {
-    // No database configured: only the concept pages exist. An outage shouldn't turn live products into 404s.
+    // No database configured means no products; an outage shouldn't turn live products into 404s.
     if (!(e instanceof EnvError || e instanceof AppError)) return NextResponse.next();
-    if (PREVIEW_PRODUCTS.some((p) => p.id === slug)) return NextResponse.next();
   }
   return notFound(request);
 }

@@ -5,7 +5,7 @@ import { and, count, desc, eq, ilike, inArray, or, type SQL, sql } from "drizzle
 import { z } from "zod";
 import { mediaId, parseRichBlocks } from "@/lib/blog/rich";
 import type { RichBlock } from "@/lib/blog/types";
-import { categoryName, PREVIEW_PRODUCTS, PRODUCT_TYPES, productHref } from "@/lib/digital-products";
+import { categoryName, PRODUCT_TYPES, productHref } from "@/lib/digital-products";
 import { type AdminProduct, type AdminProductList, type AdminProductRow, CURRENCIES, type DownloadLink, type ImageRef, LICENSE_TYPES, PRODUCT_SLUG_RE, type ProductFile, type ProductStatus } from "@/lib/digital-products/admin";
 import { absoluteUrl } from "@/lib/seo/site";
 import { audit } from "../audit";
@@ -262,8 +262,6 @@ export async function listProducts(db: Executor, raw: z.input<typeof ListQuery>)
 /*  Writing                                                            */
 /* ------------------------------------------------------------------ */
 
-const CONCEPT_SLUGS = new Set(PREVIEW_PRODUCTS.map((p) => p.id));
-
 async function assertSlugFree(db: Executor, slug: string, productId: string | null) {
   if (slug === "opengraph-image") throw field("slug", "That URL is reserved.");
   const [taken] = await db.select({ id: digitalProducts.id }).from(digitalProducts).where(eq(digitalProducts.slug, slug));
@@ -431,12 +429,9 @@ export async function livePublishedRows(db: Executor, slug?: string) {
 
 export { mediaMap };
 
-/** For the proxy: a published product, or a concept page while nothing real is published yet. */
-export async function resolvePublicProductSlug(db: Executor, slug: string): Promise<"live" | "concept" | null> {
+/** For the proxy: whether the slug is a published product. */
+export async function resolvePublicProductSlug(db: Executor, slug: string): Promise<"live" | null> {
   if (!PRODUCT_SLUG_RE.test(slug) || slug.length > 80) return null;
   const [live] = await db.select({ id: digitalProducts.id }).from(digitalProducts).where(and(eq(digitalProducts.status, "published"), eq(digitalProducts.slug, slug)));
-  if (live) return "live";
-  if (!CONCEPT_SLUGS.has(slug)) return null;
-  const [{ n }] = await db.select({ n: count() }).from(digitalProducts).where(eq(digitalProducts.status, "published"));
-  return n === 0 ? "concept" : null;
+  return live ? "live" : null;
 }

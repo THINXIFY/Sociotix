@@ -1,6 +1,6 @@
 import Link from "next/link";
-import { ArrowRight, ChevronDown, ChevronRight, Lightbulb } from "lucide-react";
-import { ReadingProgress, ShareBar } from "@/components/blog/article-tools";
+import { ArrowRight, ArrowUp, ChevronDown, ChevronRight, Lightbulb } from "lucide-react";
+import { ArticleContents, ReadingProgress, ShareBar } from "@/components/blog/article-tools";
 import { ArticleCardView, ArticleMeta, Cover } from "@/components/blog/cover";
 import { RichBody } from "@/components/blog/rich-body";
 import { Mark } from "@/components/media-kit/interactive";
@@ -35,23 +35,23 @@ function Block({ b }: { b: BlogBlock }) {
   switch (b.type) {
     case "p":
       return (
-        <p className="mt-5 text-[1.08rem] leading-[1.8] text-foreground/85">
+        <p className="mt-5 text-[1.0625rem] leading-[1.8] text-foreground/85 sm:text-[1.125rem]">
           <Inline text={b.text} />
         </p>
       );
     case "h2":
       return (
-        <h2 id={headingId(b.text)} className="mt-12 font-heading text-[1.6rem] leading-snug font-extrabold tracking-[-0.025em] sm:text-[1.85rem]">
+        <h2 id={headingId(b.text)} className="mt-14 scroll-mt-28 font-heading text-[1.55rem] leading-snug font-extrabold tracking-[-0.025em] text-balance sm:text-[1.85rem]">
           {b.text}
         </h2>
       );
     case "h3":
-      return <h3 className="mt-8 font-heading text-[1.2rem] font-bold tracking-[-0.015em]">{b.text}</h3>;
+      return <h3 className="mt-9 scroll-mt-28 font-heading text-[1.2rem] font-bold tracking-[-0.015em] sm:text-[1.3rem]">{b.text}</h3>;
     case "ul":
     case "ol": {
       const L = b.type;
       return (
-        <L className={cn("mt-5 space-y-2.5 text-[1.05rem] leading-[1.75] text-foreground/85", b.type === "ul" ? "[&>li]:relative [&>li]:ps-6 [&>li]:before:absolute [&>li]:before:top-[0.72em] [&>li]:before:left-1 [&>li]:before:size-1.5 [&>li]:before:rounded-full [&>li]:before:bg-primary" : "list-none [counter-reset:step] [&>li]:relative [&>li]:ps-10 [&>li]:[counter-increment:step] [&>li]:before:absolute [&>li]:before:top-0.5 [&>li]:before:left-0 [&>li]:before:grid [&>li]:before:size-7 [&>li]:before:place-items-center [&>li]:before:rounded-lg [&>li]:before:bg-primary/[0.09] [&>li]:before:font-mono [&>li]:before:text-[0.78rem] [&>li]:before:font-semibold [&>li]:before:text-primary [&>li]:before:content-[counter(step)] dark:[&>li]:before:bg-primary/20 dark:[&>li]:before:text-[#b9a6ff]")}>
+        <L className={cn("mt-5 space-y-3 text-[1.0625rem] leading-[1.75] text-foreground/85 sm:text-[1.1rem]", b.type === "ul" ? "[&>li]:relative [&>li]:ps-6 [&>li]:before:absolute [&>li]:before:top-[0.72em] [&>li]:before:left-1 [&>li]:before:size-1.5 [&>li]:before:rounded-full [&>li]:before:bg-primary" : "list-none [counter-reset:step] [&>li]:relative [&>li]:ps-10 [&>li]:[counter-increment:step] [&>li]:before:absolute [&>li]:before:top-0.5 [&>li]:before:left-0 [&>li]:before:grid [&>li]:before:size-7 [&>li]:before:place-items-center [&>li]:before:rounded-lg [&>li]:before:bg-primary/[0.09] [&>li]:before:font-mono [&>li]:before:text-[0.78rem] [&>li]:before:font-semibold [&>li]:before:text-primary [&>li]:before:content-[counter(step)] dark:[&>li]:before:bg-primary/20 dark:[&>li]:before:text-[#b9a6ff]")}>
           {b.items.map((it, i) => (
             <li key={i}>
               <Inline text={it} />
@@ -80,59 +80,52 @@ function Block({ b }: { b: BlogBlock }) {
   }
 }
 
-function Contents({ items }: { items: { id: string; text: string }[] }) {
-  return (
-    <ol className="space-y-0.5 border-s">
-      {items.map((t) => (
-        <li key={t.id}>
-          <a href={`#${t.id}`} className="-ms-px block border-s border-transparent py-1.5 ps-4 text-[0.88rem] leading-snug text-foreground/65 transition-colors duration-150 hover:border-primary hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:outline-none">
-            {t.text}
-          </a>
-        </li>
-      ))}
-    </ol>
-  );
-}
+/** One shell for header, cover and body, so the title, the cover and the text share the same left edge. */
+const SHELL = "mx-auto w-full max-w-[70rem] px-4 sm:px-6";
+const COLUMNS = "grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_14.5rem] lg:gap-14 xl:gap-20";
 
 /** `pool`: the articles to pick "Keep reading" from (defaults to the file articles); `preview` replaces the draft notice. */
 export function ArticleView({ a, url, pool, preview }: { a: BlogArticle; url: string; pool?: BlogArticle[]; preview?: React.ReactNode }) {
   const toc = tableOfContents(a);
   const related = pool ? relatedArticles(a, pool) : relatedArticles(a);
   const draft = !isPublished(a);
+  const minutes = readingMinutes(a);
   return (
     <>
       <ReadingProgress targetId="article-body" />
       <header className="relative isolate overflow-hidden">
         <div className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(60%_70%_at_80%_0%,rgb(112_71_235/0.1),transparent_70%)] dark:bg-[radial-gradient(60%_70%_at_80%_0%,rgb(112_71_235/0.22),transparent_70%)]" aria-hidden />
-        <div className="mx-auto w-full max-w-4xl px-4 pt-10 sm:px-6 sm:pt-14">
-          <nav aria-label="Breadcrumb">
-            <ol className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
-              <li>
-                <Link href="/" className="hover:text-foreground">
-                  Home
-                </Link>
-              </li>
-              <ChevronRight className="size-3.5" aria-hidden />
-              <li>
-                <Link href="/blog" className="hover:text-foreground">
-                  Blog
-                </Link>
-              </li>
-              <ChevronRight className="size-3.5" aria-hidden />
-              <li aria-current="page" className="text-foreground/80">
-                {articleCategoryName(a)}
-              </li>
-            </ol>
-          </nav>
-          {preview ?? (draft ? (
-            <p role="note" className="mt-6 rounded-xl border border-amber-500/35 bg-amber-500/[0.07] px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
-              <span className="font-semibold">Draft preview.</span> This article isn&apos;t published, indexed or served in production until it&apos;s approved and dated.
-            </p>
-          ) : null)}
-          <p className="mt-8 text-[0.74rem] font-semibold tracking-[0.16em] text-primary uppercase dark:text-[#b9a6ff]">{articleCategoryName(a)}</p>
-          <h1 className="mt-3 font-heading text-[2.4rem] leading-[1.02] font-extrabold tracking-[-0.045em] text-balance sm:text-[3.4rem] lg:text-[3.9rem]">{a.title}</h1>
-          <p className="mt-5 text-[1.15rem] leading-relaxed text-muted-foreground sm:text-[1.25rem]">{a.description}</p>
-          <div className="mt-7 flex flex-wrap items-center gap-x-4 gap-y-3 border-t pt-6">
+        <div className={cn(SHELL, "pt-8 sm:pt-12")}>
+          <div className="max-w-[60rem]">
+              <nav aria-label="Breadcrumb">
+                <ol className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+                  <li>
+                    <Link href="/" className="hover:text-foreground">
+                      Home
+                    </Link>
+                  </li>
+                  <ChevronRight className="size-3.5" aria-hidden />
+                  <li>
+                    <Link href="/blog" className="hover:text-foreground">
+                      Blog
+                    </Link>
+                  </li>
+                  <ChevronRight className="size-3.5" aria-hidden />
+                  <li aria-current="page" className="text-foreground/80">
+                    {articleCategoryName(a)}
+                  </li>
+                </ol>
+              </nav>
+              {preview ?? (draft ? (
+                <p role="note" className="mt-6 max-w-[44rem] rounded-xl border border-amber-500/35 bg-amber-500/[0.07] px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
+                  <span className="font-semibold">Draft preview.</span> This article isn&apos;t published, indexed or served in production until it&apos;s approved and dated.
+                </p>
+              ) : null)}
+              <p className="mt-7 inline-flex rounded-full bg-primary/[0.08] px-3 py-1 text-[0.72rem] font-semibold tracking-[0.14em] text-primary uppercase dark:bg-primary/20 dark:text-[#c9bcff]">{articleCategoryName(a)}</p>
+              <h1 className="mt-4 font-heading text-[2.15rem] leading-[1.06] font-extrabold tracking-[-0.04em] text-balance sm:text-[3.1rem] lg:text-[3.9rem]">{a.title}</h1>
+              <p className="mt-4 max-w-[52rem] text-[1.08rem] leading-relaxed text-pretty text-muted-foreground sm:mt-5 sm:text-[1.25rem]">{a.description}</p>
+          </div>
+          <div className="mt-7 flex flex-wrap items-center gap-x-4 gap-y-3 border-t pt-5 sm:mt-8">
             <span className="inline-flex items-center gap-2.5">
               <Mark className="size-9" />
               <span className="leading-tight">
@@ -140,11 +133,9 @@ export function ArticleView({ a, url, pool, preview }: { a: BlogArticle; url: st
                 {a.author.role ? <span className="block text-xs text-muted-foreground">{a.author.role}</span> : null}
               </span>
             </span>
-            <ArticleMeta date={a.publishedAt ?? null} minutes={readingMinutes(a)} draft={draft} className="ms-auto" />
+            <ArticleMeta date={a.publishedAt ?? null} minutes={minutes} draft={draft} className="ms-auto" />
           </div>
-        </div>
-        <div className="mx-auto mt-10 w-full max-w-6xl px-4 sm:px-6">
-          <div className="aspect-[16/8] overflow-hidden rounded-[2rem] ring-1 ring-black/5 dark:ring-white/10">
+          <div className="mt-6 aspect-[16/10] overflow-hidden rounded-3xl ring-1 ring-black/5 sm:mt-8 sm:aspect-[2/1] lg:aspect-[12/5] dark:ring-white/10">
             {a.image ? (
               // eslint-disable-next-line @next/next/no-img-element -- uploaded images are served from this origin with their real dimensions
               <img src={a.image.src} alt={a.image.alt} width={a.image.width} height={a.image.height} fetchPriority="high" className="size-full object-cover" />
@@ -155,48 +146,62 @@ export function ArticleView({ a, url, pool, preview }: { a: BlogArticle; url: st
         </div>
       </header>
 
-      <div className="mx-auto grid w-full max-w-6xl grid-cols-1 gap-10 px-4 py-12 sm:px-6 sm:py-16 lg:grid-cols-[minmax(0,1fr)_15rem] lg:gap-16">
-        <article id="article-body" className="min-w-0 max-w-[42rem] lg:mx-auto lg:w-full">
+      <div className={cn(SHELL, "py-10 sm:py-14")}>
+        <div className={COLUMNS}>
+          <article id="article-body" className="min-w-0 max-w-[44rem]">
+            {toc.length > 2 ? (
+              <details className="group mb-8 rounded-2xl border bg-card lg:hidden dark:bg-white/[0.03]">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-2xl px-4 py-3.5 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:outline-none [&::-webkit-details-marker]:hidden">
+                  <span>
+                    In this article <span className="font-normal text-muted-foreground">· {toc.length} sections</span>
+                  </span>
+                  <ChevronDown className="size-4 text-muted-foreground transition-transform duration-200 group-open:rotate-180 motion-reduce:transition-none" aria-hidden />
+                </summary>
+                <nav aria-label="In this article (compact)" className="border-t px-3 py-3">
+                  <ArticleContents items={toc} />
+                </nav>
+              </details>
+            ) : null}
+            {a.rich ? (
+              <RichBody blocks={a.rich} />
+            ) : (
+              a.body.map((b, i) => <Block key={i} b={b} />)
+            )}
+            <footer className="mt-14 rounded-2xl border bg-card p-5 sm:p-6 dark:bg-white/[0.03]">
+              {a.tags.length ? (
+                <ul className="mb-5 flex flex-wrap gap-2" aria-label="Topics">
+                  {a.tags.map((t) => (
+                    <li key={t} className="rounded-full bg-muted px-3 py-1 text-[0.8rem] text-muted-foreground dark:bg-white/[0.06]">
+                      #{t}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <p className="font-heading text-[1.05rem] font-bold">Found this useful? Share it.</p>
+              <div className="mt-3">
+                <ShareBar url={url} title={a.title} />
+              </div>
+            </footer>
+          </article>
           {toc.length > 2 ? (
-            <details className="group mb-8 rounded-xl border bg-card lg:hidden dark:bg-white/[0.03]">
-              <summary className="flex cursor-pointer list-none items-center justify-between rounded-xl px-4 py-3.5 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:outline-none [&::-webkit-details-marker]:hidden">
-                In this article
-                <ChevronDown className="size-4 text-muted-foreground transition-transform duration-200 group-open:rotate-180 motion-reduce:transition-none" aria-hidden />
-              </summary>
-              <nav aria-label="In this article (compact)" className="border-t px-3 py-3">
-                <Contents items={toc} />
+            <aside className="hidden lg:block">
+              <nav aria-label="In this article" className="sticky top-28">
+                <p className="mb-3 text-[0.72rem] font-semibold tracking-[0.14em] text-muted-foreground uppercase">In this article</p>
+                <ArticleContents items={toc} />
+                <div className="mt-6 flex items-center justify-between border-t pt-4 text-[0.8rem] text-muted-foreground">
+                  <span>{minutes} min read</span>
+                  <a href="#top" className="inline-flex items-center gap-1 font-medium hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:outline-none">
+                    <ArrowUp className="size-3.5" aria-hidden /> Back to top
+                  </a>
+                </div>
               </nav>
-            </details>
+            </aside>
           ) : null}
-          {a.rich ? (
-            <RichBody blocks={a.rich} />
-          ) : (
-            a.body.map((b, i) => <Block key={i} b={b} />)
-          )}
-          <div className={cn("mt-12 flex flex-wrap gap-2 border-t pt-8", !a.tags.length && "hidden")}>
-            {a.tags.map((t) => (
-              <span key={t} className="rounded-full bg-muted px-3 py-1 text-[0.8rem] text-muted-foreground dark:bg-white/[0.06]">
-                #{t}
-              </span>
-            ))}
-          </div>
-          <div className="mt-6">
-            <p className="mb-3 text-[0.72rem] font-semibold tracking-[0.14em] text-muted-foreground uppercase">Share this article</p>
-            <ShareBar url={url} title={a.title} />
-          </div>
-        </article>
-        {toc.length > 2 ? (
-          <aside className="hidden lg:block">
-            <nav aria-label="In this article" className="sticky top-28">
-              <p className="mb-3 text-[0.72rem] font-semibold tracking-[0.14em] text-muted-foreground uppercase">In this article</p>
-              <Contents items={toc} />
-            </nav>
-          </aside>
-        ) : null}
+        </div>
       </div>
 
-      <section className="mx-auto w-full max-w-6xl px-4 sm:px-6" aria-labelledby="cta-title">
-        <div className="relative isolate overflow-hidden rounded-[2rem] bg-[#15161b] px-6 py-12 text-white sm:px-12">
+      <section className={SHELL} aria-labelledby="cta-title">
+        <div className="relative isolate overflow-hidden rounded-3xl bg-[#15161b] px-6 py-10 text-white sm:px-12 sm:py-12">
           <div className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(60%_80%_at_10%_0%,rgb(112_71_235/0.5),transparent_70%)]" aria-hidden />
           <h2 id="cta-title" className="max-w-2xl font-heading text-[1.9rem] leading-tight font-extrabold tracking-[-0.03em] sm:text-[2.4rem]">
             Put it into practice with <span className="text-lime">Sociotix.</span>
@@ -214,7 +219,7 @@ export function ArticleView({ a, url, pool, preview }: { a: BlogArticle; url: st
       </section>
 
       {related.length ? (
-        <section className="mx-auto w-full max-w-6xl px-4 py-16 sm:px-6 sm:py-20" aria-labelledby="related-title">
+        <section className={cn(SHELL, "py-16 sm:py-20")} aria-labelledby="related-title">
           <h2 id="related-title" className="font-heading text-[1.8rem] font-extrabold tracking-[-0.03em]">
             Keep reading
           </h2>

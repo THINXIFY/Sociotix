@@ -2,7 +2,8 @@ import { NextRequest } from "next/server";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import sitemap from "@/app/sitemap";
-import { PREVIEW_PRODUCTS, productHref, relatedProducts } from "@/lib/digital-products";
+import { productHref, relatedProducts } from "@/lib/digital-products";
+import { SAMPLE_PRODUCTS as PREVIEW_PRODUCTS } from "../fixtures/digital-products";
 
 const getProduct = (slug: string) => PREVIEW_PRODUCTS.find((p) => p.id === slug) ?? null;
 
@@ -11,6 +12,18 @@ const getProduct = (slug: string) => PREVIEW_PRODUCTS.find((p) => p.id === slug)
 // The site header and footer need the App Router and app providers; they're covered elsewhere, so stub them here.
 vi.mock("@/components/site/public-header", () => ({ Header: () => null }));
 vi.mock("@/components/site/footer", () => ({ Footer: () => null }));
+// No sample products ship any more; serve the test fixtures as an unpublished-looking catalogue so the page itself stays covered.
+vi.mock("@/server/digital-products/public", async (orig) => {
+  const { SAMPLE_PRODUCTS } = await import("../fixtures/digital-products");
+  return {
+    ...(await orig<typeof import("@/server/digital-products/public")>()),
+    getMarketplace: async () => ({ products: SAMPLE_PRODUCTS, preview: true }),
+    findMarketplaceProduct: async (slug: string) => {
+      const product = SAMPLE_PRODUCTS.find((p) => p.id === slug);
+      return product ? { product, products: SAMPLE_PRODUCTS, preview: true } : null;
+    },
+  };
+});
 
 const page = () => import("@/app/digital-products/[slug]/page");
 const render = async (slug: string) => {
@@ -103,12 +116,10 @@ describe("product page SEO", () => {
     expect((await sitemap()).some((e) => e.url.includes("/digital-products/"))).toBe(false);
   });
 
-  it("the proxy 404s unknown product slugs and lets real ones through", async () => {
+  it("the proxy 404s product slugs that aren't published (no database here, so every product slug) but keeps the index image", async () => {
     const { proxy } = await import("@/proxy");
-    const ok = await proxy(new NextRequest("http://localhost:3000/digital-products/monthly-content-calendar"));
-    expect(ok.headers.get("x-middleware-next")).toBe("1");
-    const og = await proxy(new NextRequest("http://localhost:3000/digital-products/monthly-content-calendar/opengraph-image"));
-    expect(og.headers.get("x-middleware-next")).toBe("1");
+    const gone = await proxy(new NextRequest("http://localhost:3000/digital-products/monthly-content-calendar"));
+    expect(gone.headers.get("x-middleware-rewrite")).toContain("/__not-found");
     const indexOg = await proxy(new NextRequest("http://localhost:3000/digital-products/opengraph-image"));
     expect(indexOg.headers.get("x-middleware-next")).toBe("1");
     const missing = await proxy(new NextRequest("http://localhost:3000/digital-products/does-not-exist"));

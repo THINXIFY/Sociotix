@@ -1,6 +1,6 @@
 import "server-only";
 import { cacheLife, cacheTag, revalidateTag } from "next/cache";
-import { type DigitalProduct, PREVIEW_PRODUCTS, toneFor } from "@/lib/digital-products";
+import { type DigitalProduct, toneFor } from "@/lib/digital-products";
 import { type AdminProduct, DOWNLOADABLE_TYPES, linkProvider } from "@/lib/digital-products/admin";
 import { getDb } from "../db/client";
 import { AppError } from "../errors";
@@ -92,18 +92,16 @@ export async function liveDigitalProduct(slug: string): Promise<DigitalProduct |
   return p ?? null;
 }
 
-/** What the marketplace lists: published products, or the labelled concept previews while there are none. */
+/** What the marketplace lists: published products. `preview` is true while nothing is published (the page shows "opening soon" and stays out of search). */
 export async function getMarketplace(): Promise<{ products: DigitalProduct[]; preview: boolean }> {
   const live = await liveDigitalProducts();
-  return live.length ? { products: live, preview: false } : { products: PREVIEW_PRODUCTS, preview: true };
+  return { products: live, preview: live.length === 0 };
 }
 
-/** A public product page: a published product, or a concept while nothing real is published. */
+/** A public product page: a published product, or null. */
 export async function findMarketplaceProduct(slug: string): Promise<{ product: DigitalProduct; products: DigitalProduct[]; preview: boolean } | null> {
   const product = await liveDigitalProduct(slug);
+  if (!product) return null;
   const market = await getMarketplace();
-  if (product) return { product, products: market.preview ? [product] : market.products, preview: false };
-  if (!market.preview) return null;
-  const concept = PREVIEW_PRODUCTS.find((p) => p.id === slug);
-  return concept ? { product: concept, products: PREVIEW_PRODUCTS, preview: true } : null;
+  return { product, products: market.preview ? [product] : market.products, preview: false };
 }

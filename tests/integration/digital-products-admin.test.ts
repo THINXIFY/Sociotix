@@ -15,7 +15,7 @@ import { GET as followLink } from "@/app/api/digital-products/[slug]/links/[link
 import sitemap from "@/app/sitemap";
 import { proxy } from "@/proxy";
 import type { AdminCategory } from "@/lib/blog/admin";
-import { PREVIEW_PRODUCTS } from "@/lib/digital-products";
+import { SAMPLE_PRODUCTS as PREVIEW_PRODUCTS } from "../fixtures/digital-products";
 import type { AdminProduct, AdminProductList } from "@/lib/digital-products/admin";
 import { createDb, type Db } from "@/server/db/client";
 import { auditLog, digitalProductFiles } from "@/server/db/schema";
@@ -201,7 +201,7 @@ describe("products", () => {
     expect(market.preview).toBe(false);
     expect(market.products.some((x) => x.id === PREVIEW_PRODUCTS[0].id)).toBe(false);
     expect((await sitemap()).map((e) => e.url)).toEqual(expect.arrayContaining([expect.stringMatching(/\/digital-products$/), expect.stringContaining(`/digital-products/${p.slug}`)]));
-    // The proxy lets the product through and 404s concepts now that real products exist.
+    // The proxy lets the product through and 404s slugs that aren't published products.
     expect((await proxy(new NextRequest(`${ORIGIN}/digital-products/${p.slug}`))).headers.get("x-middleware-next")).toBe("1");
     expect((await proxy(new NextRequest(`${ORIGIN}/digital-products/${PREVIEW_PRODUCTS[0].id}`))).headers.get("x-middleware-rewrite")).toContain("/__not-found");
     const [audited] = await db.select().from(auditLog).where(and(eq(auditLog.action, "digital_product.publish"), eq(auditLog.targetId, p.id)));

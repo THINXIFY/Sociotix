@@ -318,7 +318,7 @@ export function DigitalProducts({ canManage }: { canManage: boolean }) {
               <LayoutGrid className="size-5" />
             </span>
             <p className="mt-4 font-heading text-lg font-bold">{filtered ? "No products match" : "No products yet"}</p>
-            <p className="mt-1 max-w-sm text-sm text-muted-foreground">{filtered ? "Try a different search or clear the filters." : "Create your first product. It stays a private draft until you publish it. Until then the marketplace shows its concept previews."}</p>
+            <p className="mt-1 max-w-sm text-sm text-muted-foreground">{filtered ? "Try a different search or clear the filters." : "Create your first product. It stays a private draft until you publish it. Until then the marketplace shows an “opening soon” message."}</p>
             {filtered ? (
               <button type="button" onClick={() => (setQ(""), setQuery(""), setCategory("all"), setStatus("all"), setPage(1))} className="mt-5 inline-flex h-10 items-center gap-2 rounded-full border bg-card px-4 text-sm font-semibold hover:bg-muted">
                 Clear filters

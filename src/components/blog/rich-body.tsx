@@ -42,19 +42,19 @@ function Block({ b }: { b: RichBlock }) {
   switch (b.type) {
     case "p":
       return (
-        <p className="mt-5 text-[1.08rem] leading-[1.8] whitespace-pre-line text-foreground/85">
+        <p className="mt-5 text-[1.0625rem] leading-[1.8] whitespace-pre-line text-foreground/85 sm:text-[1.125rem]">
           <Runs runs={b.runs} />
         </p>
       );
     case "h2":
       return (
-        <h2 id={headingId(runsText(b.runs))} className="mt-12 font-heading text-[1.6rem] leading-snug font-extrabold tracking-[-0.025em] sm:text-[1.85rem]">
+        <h2 id={headingId(runsText(b.runs))} className="mt-14 scroll-mt-28 font-heading text-[1.55rem] leading-snug font-extrabold tracking-[-0.025em] text-balance sm:text-[1.85rem]">
           <Runs runs={b.runs} />
         </h2>
       );
     case "h3":
       return (
-        <h3 className="mt-8 font-heading text-[1.2rem] font-bold tracking-[-0.015em]">
+        <h3 className="mt-9 scroll-mt-28 font-heading text-[1.2rem] font-bold tracking-[-0.015em] sm:text-[1.3rem]">
           <Runs runs={b.runs} />
         </h3>
       );
@@ -76,7 +76,7 @@ function Block({ b }: { b: RichBlock }) {
     case "ol": {
       const L = b.type;
       return (
-        <L className={cn("mt-5 space-y-2.5 text-[1.05rem] leading-[1.75] text-foreground/85", listClass[L])}>
+        <L className={cn("mt-5 space-y-3 text-[1.0625rem] leading-[1.75] text-foreground/85 sm:text-[1.1rem]", listClass[L])}>
           {b.items.map((it, i) => (
             <li key={i}>
               <Runs runs={it} />

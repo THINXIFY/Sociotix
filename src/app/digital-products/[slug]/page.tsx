@@ -7,12 +7,13 @@ import { Header } from "@/components/site/public-header";
 import { DIGITAL_PRODUCTS_PATH, type DigitalProduct, productHref } from "@/lib/digital-products";
 import { breadcrumbs, graph, webPage } from "@/lib/seo/schema";
 import { SITE } from "@/lib/seo/site";
+import { withPlaceholder } from "@/lib/static-params";
 import { findMarketplaceProduct, getMarketplace } from "@/server/digital-products/public";
 
 type Props = { params: Promise<{ slug: string }> };
 
 export async function generateStaticParams() {
-  return (await getMarketplace()).products.map((p) => ({ slug: p.id }));
+  return withPlaceholder((await getMarketplace()).products.map((p) => ({ slug: p.id })));
 }
 
 /** Product pages are prerendered, so the page blocks rather than streams; unknown slugs are 404'd by the proxy. */
