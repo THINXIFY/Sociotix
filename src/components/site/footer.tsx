@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, Share2, Sparkles } from "lucide-react";
+import { ArrowRight, Mail, Share2, Sparkles } from "lucide-react";
 import { CookieSettingsButton } from "@/components/analytics/tag-manager";
 import { Logo } from "@/components/brand";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -150,6 +150,18 @@ export function Footer({ page = "home" }: { page?: "home" | "ai" | "other" }) {
                 <ArrowRight className="size-3.5 transition-transform duration-200 group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden />
               </Link>
             </div>
+            <a
+              href="mailto:support@sociotix.com"
+              className="group mt-5 inline-flex items-center gap-2.5 rounded-md text-[0.88rem] text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:outline-none"
+            >
+              <span className="grid size-8 place-items-center rounded-full bg-primary/[0.08] text-primary transition-colors group-hover:bg-primary/15 dark:bg-primary/20 dark:text-[#c9bcff]">
+                <Mail className="size-4" aria-hidden />
+              </span>
+              <span>
+                <span className="sr-only">Email support: </span>
+                <span dir="ltr" className="font-medium text-foreground/85 group-hover:text-foreground">support@sociotix.com</span>
+              </span>
+            </a>
           </div>
 
           {/* Navigation */}
