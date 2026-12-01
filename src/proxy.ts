@@ -27,6 +27,20 @@ const CUSTOMER_COOKIES = ["sv_session", "__Host-sv_session"];
 const STAFF_COOKIES = ["sv_staff", "__Host-sv_staff"];
 const ADMIN_PUBLIC = /^\/admin\/(login|setup|mfa)(\/|$)/;
 
+/**
+ * A real 404, rendered by the app's not-found page. The app itself only speaks plain HTTP (nginx terminates TLS), but
+ * behind nginx `request.url` says https:// (X-Forwarded-Proto). Next 16 serves this rewrite by fetching it from its own
+ * port (the proxy's localhost origin never matches the server's 127.0.0.1 one), so an https:// target made it speak TLS
+ * to a plain-HTTP port and every unknown slug answered 500 instead of 404.
+ */
+function notFound(request: NextRequest) {
+  const url = request.nextUrl.clone();
+  url.protocol = "http:";
+  url.pathname = "/__not-found";
+  url.search = "";
+  return NextResponse.rewrite(url);
+}
+
 /** Blog: file articles first; otherwise a live admin post, or an old slug that permanently redirects to its post. */
 async function blogRoute(request: NextRequest, pathname: string) {
   const [slug, ...rest] = pathname.slice("/blog/".length).split("/");
@@ -40,7 +54,7 @@ async function blogRoute(request: NextRequest, pathname: string) {
     // No database configured means no admin posts; an outage shouldn't turn live posts into 404s (the page decides from its cache).
     if (!(e instanceof EnvError || e instanceof AppError)) return NextResponse.next();
   }
-  return NextResponse.rewrite(new URL("/__not-found", request.url));
+  return notFound(request);
 }
 
 /** Digital products: a published product, or a concept page while nothing real is published yet. */
@@ -55,7 +69,7 @@ async function productRoute(request: NextRequest, pathname: string) {
     if (!(e instanceof EnvError || e instanceof AppError)) return NextResponse.next();
     if (PREVIEW_PRODUCTS.some((p) => p.id === slug)) return NextResponse.next();
   }
-  return NextResponse.rewrite(new URL("/__not-found", request.url));
+  return notFound(request);
 }
 
 export async function proxy(request: NextRequest) {
@@ -68,7 +82,7 @@ export async function proxy(request: NextRequest) {
     } catch {
       development = false;
     }
-    if (!development) return NextResponse.rewrite(new URL("/__not-found", request.url));
+    if (!development) return notFound(request);
   }
   // Public AI pages: unknown tools are a real 404 (streamed pages can't change status later); known ones pass through untouched and stay indexable.
   if (pathname.startsWith("/ai-tools/")) {
@@ -76,21 +90,21 @@ export async function proxy(request: NextRequest) {
     const slug = pathname.slice("/ai-tools/".length).split("/")[0];
     // The hub's own social image lives at /ai-tools/opengraph-image (SEO-02: it was refused as an unknown tool).
     if (slug === SECTION_IMAGE) return NextResponse.next();
-    return Object.hasOwn(AI_TOOL_BY_SLUG, slug) ? NextResponse.next() : NextResponse.rewrite(new URL("/__not-found", request.url));
+    return Object.hasOwn(AI_TOOL_BY_SLUG, slug) ? NextResponse.next() : notFound(request);
   }
   // Help articles (5G-A): same rule, so an unknown article is a real 404 on its very first request.
   if (pathname.startsWith("/help/")) {
     const slug = pathname.slice("/help/".length).split("/")[0];
     // The Help Center's own social image lives at /help/opengraph-image (SEO-02: same fix).
     if (slug === SECTION_IMAGE) return NextResponse.next();
-    return Object.hasOwn(HELP_ARTICLE_BY_SLUG, slug) ? NextResponse.next() : NextResponse.rewrite(new URL("/__not-found", request.url));
+    return Object.hasOwn(HELP_ARTICLE_BY_SLUG, slug) ? NextResponse.next() : notFound(request);
   }
   // Service pages (SEO-02): same rule; deeper paths (a platform's opengraph-image) are resolved by Next itself.
   if (pathname.startsWith("/services/")) {
     const slug = pathname.slice("/services/".length).split("/")[0];
     // The hub's own social image lives at /services/opengraph-image.
     if (slug === SECTION_IMAGE) return NextResponse.next();
-    return servicePlatform(slug) ? NextResponse.next() : NextResponse.rewrite(new URL("/__not-found", request.url));
+    return servicePlatform(slug) ? NextResponse.next() : notFound(request);
   }
   // Blog articles: same rule; file drafts count as unknown wherever they aren't previewable (production).
   if (pathname.startsWith("/blog/")) return blogRoute(request, pathname);
